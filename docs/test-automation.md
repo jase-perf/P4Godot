@@ -33,6 +33,11 @@ first; see the todo list for the product side.
 little about it. "Next" means the harness can do it and the test isn't
 written yet.
 
+Installing `p4` is covered by `p4-install` (offline: a local web server, with
+wrong checksums, a missing file, an unsigned program and a cancel) and
+`p4-install-online` (the real download, run by hand); the question is captured
+in `gui-dialogs`.
+
 ### GUI-only checks (`manual-tests.md`, 53 rows)
 
 | Row | Status | How |

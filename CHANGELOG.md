@@ -4,6 +4,14 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
 
 ## Unreleased
 
+- **P4Godot can install `p4` for you**, on macOS, Windows and Linux. When it
+  can't find Perforce's command-line program, it offers to download it (about
+  12 MB) from Perforce, then carries on connecting. No terminal, administrator
+  password or `PATH` change. The download is checked against Perforce's
+  published checksum, and on macOS against Perforce's signature. **I Have It
+  Already...** picks a copy from disk instead, and a `p4` you installed
+  yourself is always used first.
+
 - **Get Latest never throws away your work.**
   - A file open with unsaved changes is no longer reloaded over them. P4Godot
     checks it out if needed, so the download leaves it alone, and you combine

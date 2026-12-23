@@ -15,6 +15,7 @@ from every later layer with no wiring between them:
 | File | What it holds |
 |---|---|
 | `p4godot_core.gd` | Connection and login, settings, running `p4` (the worker thread, streamed transfers, the save-path connect check), the changelist model, the confirmation dialog |
+| `p4godot_installer.gd` | Not in the chain: a node core uses to download, check and install `p4` when the computer has none |
 | `p4godot_files.gd` | What happens to files in the editor: checkout on edit and on save, failed-save rescue, Reconcile and Revert Unchanged, delete / move / rename from the FileSystem dock |
 | `p4godot_windows.gd` | The transfer progress window and the diff viewer |
 | `p4godot_flows.gd` | Get Latest, resolve, changelist create / edit / move, Submit, syncing one file |
@@ -98,6 +99,10 @@ would say, which is the first thing to try on any reconcile complaint. Others
 change the workspace: some clean up after themselves, some need a clean
 workspace and say so, and some need staging beforehand (`get-latest` explains
 its own in a comment above it).
+
+`p4-install-online` needs the internet but no server: it installs the real `p4`
+from Perforce into a throwaway folder. Run it (by name, with
+`tools/run-selftests.sh`) after changing `RELEASE` in `p4godot_installer.gd`.
 
 `_run_cli_self_test_if_requested` in `tests/p4godot_test.gd` has the full list.
 `docs/manual-tests.md` covers the checks that need a real editor window,

@@ -15,7 +15,8 @@ runs:
         case "$RUNNER_OS" in
           Windows)
             curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_win64.exe.zip"
-            unzip -q godot.zip
+            # Windows' own tar reads zips; the runner no longer has unzip.
+            /c/Windows/System32/tar.exe -xf godot.zip
             curl -fsSL -o p4.exe "https://ftp.perforce.com/perforce/${P4_RELEASE}/bin.ntx64/p4.exe"
             godot="$RUNNER_TEMP/tools/Godot_v${GODOT_VERSION}_win64_console.exe" ;;
           Linux)
