@@ -164,8 +164,10 @@ stage_ssl_change() {
 	p4d_bin="$(sh tools/p4-test-server.sh fetch)" || return 1
 	sslroot="$work/ssl"
 	mkdir -p "$sslroot/db" "$sslroot/keys"
+	# p4d refuses a key folder that other users can read (not on Windows).
+	chmod 700 "$sslroot/keys"
 	export P4SSLDIR="$sslroot/keys"
-	"$p4d_bin" -Gc >/dev/null 2>&1 || return 1
+	"$p4d_bin" -Gc >&2 || return 1
 	sslport="ssl:127.0.0.1:$((30000 + $$ % 9000))"
 	"$p4d_bin" -r "$sslroot/db" -p "$sslport" > "$sslroot/out" 2>&1 < /dev/null &
 	sslpid=$!
