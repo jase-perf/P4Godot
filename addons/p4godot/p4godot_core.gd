@@ -230,6 +230,10 @@ var _client_root: String = ""
 # only through the copy each P4Request carries.
 var _p4_bin: String = ""
 const P4_PATH_SETTING := "perforce/executable_path"
+const P4Installer := preload("p4godot_installer.gd")
+# Where P4Godot's own p4 is, or would go. Only the self-tests change these.
+var _own_p4_path: String = P4Installer.default_path()
+var _p4_download_url: String = P4Installer.BASE_URL
 # That executable's release as a number (2025.2), from `p4 -V`; 0.0 if unknown.
 var _p4_version: float = 0.0
 # The last connection probe's p4 output, for setup prompts that quote it.
@@ -413,7 +417,8 @@ func _p4_cmd() -> String:
 ## Finder gets launchd's minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin), which
 ## hides Homebrew's p4 - so after the PATH lookup, try the usual install
 ## locations. The "perforce/executable_path" editor setting (shown as Perforce >
-## Executable Path) is tried first.
+## Executable Path) is tried first, and the copy P4Godot installed itself (see
+## _offer_p4_install) last, so a p4 the user installed always wins.
 func _resolve_p4_bin() -> String:
 	var settings := EditorInterface.get_editor_settings()
 	if not settings.has_setting(P4_PATH_SETTING):
@@ -437,19 +442,28 @@ func _resolve_p4_bin() -> String:
 		_:
 			candidates.append_array(["/usr/local/bin/p4", "/usr/bin/p4",
 					"/opt/perforce/bin/p4", home.path_join("bin/p4")])
+	candidates.append(_own_p4_path)
 	for c in candidates:
-		if c != "p4" and not FileAccess.file_exists(c):
-			continue
-		var out := []
-		if OS.execute(c, _os_args(["-V"]), out, true) == 0 \
-				and not out.is_empty() and String(out[0]).contains("Perforce"):
-			if c != "p4":
-				_log("Using p4 at %s." % c)
-			_p4_version = _p4_version_in(String(out[0]))
+		if _use_p4_at(c):
 			return c
 	if not configured.is_empty():
 		_log("The %s editor setting ('%s') isn't a working p4." % [P4_PATH_SETTING, configured])
 	return ""
+
+
+## Whether `path` ("p4" means the one on PATH) runs and is Perforce's. If so,
+## notes its version.
+func _use_p4_at(path: String) -> bool:
+	if path != "p4" and not FileAccess.file_exists(path):
+		return false
+	var out := []
+	if OS.execute(path, _os_args(["-V"]), out, true) != 0 \
+			or out.is_empty() or not String(out[0]).contains("Perforce"):
+		return false
+	if path != "p4":
+		_log("Using p4 at %s." % path)
+	_p4_version = _p4_version_in(String(out[0]))
+	return true
 
 
 ## The client release in `p4 -V` output, as a number: the line
@@ -518,12 +532,9 @@ func _offer_connection_setup() -> void:
 			_on_workspace_connected()
 			break
 		if status == "p4 missing":
-			await _show_alert("Couldn't find the p4 command-line client.\n\n" +
-					"Install it from perforce.com/downloads (on Windows it comes with P4V;\n" +
-					"on macOS, `brew install --cask p4` works), then press Refresh in the P4G dock.\n\n" +
-					"If p4 is installed somewhere unusual, set its full path in\n" +
-					"Editor Settings > Perforce > Executable Path.")
-			break
+			if not await _offer_p4_install():
+				break
+			continue
 		if status == "not trusted":
 			var fp_re := RegEx.create_from_string("(?:[0-9A-Fa-f]{2}:){15,}[0-9A-Fa-f]{2}")
 			var fp_match := fp_re.search(_last_probe_text)
@@ -573,6 +584,116 @@ func _offer_connection_setup() -> void:
 	_update_conn_status()
 	if not _p4_available:
 		_log("Perforce is still not configured - press Refresh (the circular-arrow button) in the P4G dock to run setup again.")
+
+
+const P4_BY_HAND_TEXT := "To install p4 yourself, get it from perforce.com/downloads, then " + \
+		"press Refresh (the circular-arrow button) in the P4G panel."
+
+
+## There is no p4 on this computer: offer to download it, or to use one the
+## user points at. Returns true once _p4_bin works, so setup can go on.
+func _offer_p4_install() -> bool:
+	if P4Installer.this_platform().is_empty():
+		await _show_alert("P4Godot needs p4, Perforce's command-line program, and couldn't " +
+				"find it on this computer.\n\n" + P4_BY_HAND_TEXT)
+		return false
+	while not _shutting_down:
+		var answer: String = await _show_choice_dialog(("P4Godot needs p4, a small program from " +
+				"Perforce, and couldn't find it on this computer.\n\n" +
+				"Install p4 downloads it from perforce.com (about 12 MB) to:\n%s\n\n" +
+				"Only P4Godot will use this copy; typing p4 in a terminal won't find it. " +
+				"Perforce's license terms apply: perforce.com/legal") % _own_p4_path,
+				"Install p4", "I Have It Already...", "Not Now")
+		if answer == "cancel":
+			return false
+		if answer == "extra":
+			var picked: String = await _pick_p4_file()
+			if picked.is_empty():
+				continue # back to the question
+			# Checked by name before it is run: P4V beside it would open its window.
+			if not picked.get_file().to_lower() in ["p4", "p4.exe"] or not _use_p4_at(picked):
+				await _show_alert("%s isn't a working p4. Choose the file named %s." % [picked,
+						"p4.exe" if OS.get_name() == "Windows" else "p4"])
+				continue
+			EditorInterface.get_editor_settings().set_setting(P4_PATH_SETTING, picked)
+			_p4_bin = picked
+			return true
+		var error: String = await _install_p4()
+		if error == P4Installer.CANCELLED:
+			continue
+		if error.is_empty():
+			if _use_p4_at(_own_p4_path):
+				_p4_bin = _own_p4_path
+				return true
+			DirAccess.remove_absolute(_own_p4_path)
+			error = "p4 was downloaded, but it doesn't run on this computer."
+		await _show_alert("Couldn't install p4. %s\n\n%s" % [error, P4_BY_HAND_TEXT])
+		return false
+	return false
+
+
+## Run the installer behind a small progress dialog with a Cancel button.
+## Returns what P4Installer.run() does.
+func _install_p4() -> String:
+	while _dialog_busy:
+		await get_tree().process_frame
+	if _shutting_down:
+		return P4Installer.CANCELLED
+	_dialog_busy = true
+	var installer := P4Installer.new()
+	installer.base_url = _p4_download_url
+	installer.install_path = _own_p4_path
+	add_child(installer)
+	_log("Downloading p4 from %s." % _p4_download_url)
+
+	var dialog := AcceptDialog.new()
+	dialog.title = "Installing p4"
+	dialog.set_ok_button_text("Cancel")
+	var box := VBoxContainer.new()
+	box.add_child(_message_label("Downloading p4 from Perforce..."))
+	var bar := ProgressBar.new()
+	bar.indeterminate = true
+	box.add_child(bar)
+	dialog.add_child(box)
+	dialog.confirmed.connect(installer.cancel)
+	dialog.canceled.connect(installer.cancel)
+	_popup_dialog(dialog)
+	var show_progress := func() -> void:
+		bar.indeterminate = installer.total <= 0
+		bar.max_value = maxi(installer.total, 1)
+		bar.value = installer.received
+	get_tree().process_frame.connect(show_progress)
+
+	var error: String = await installer.run()
+	get_tree().process_frame.disconnect(show_progress)
+	# Hiding an AcceptDialog emits `canceled`, so let go of it first.
+	dialog.confirmed.disconnect(installer.cancel)
+	dialog.canceled.disconnect(installer.cancel)
+	dialog.hide()
+	dialog.queue_free()
+	installer.queue_free()
+	_dialog_busy = false
+	if error.is_empty():
+		_log("Installed p4 at %s." % _own_p4_path)
+	return error
+
+
+## Ask for the p4 file itself. "" if cancelled.
+func _pick_p4_file() -> String:
+	if _selftest_mode:
+		return "" if _selftest_typed.is_empty() else String(_selftest_typed.pop_front())
+	var dialog := EditorFileDialog.new()
+	dialog.title = "P4Godot - Choose p4"
+	dialog.access = EditorFileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+	var answer: Array = [] # shared with the lambdas; a String would be copied
+	dialog.file_selected.connect(func(path: String) -> void: answer.append(path))
+	dialog.canceled.connect(func() -> void: answer.append(""))
+	EditorInterface.popup_dialog_centered_ratio(dialog, 0.5)
+	while answer.is_empty():
+		await get_tree().process_frame
+	dialog.queue_free()
+	return answer[0]
 
 
 ## The server's SSL fingerprint differs from the one this computer trusted:

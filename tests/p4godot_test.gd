@@ -3187,6 +3187,17 @@ func _run_cli_self_test_if_requested() -> void:
 				_log("[selftest] FAIL: streamed-exec - Cancel didn't stop a running p4")
 			get_tree().quit()
 			return
+		if arg == "--p4-selftest-p4-install":
+			_log("[selftest] %s: p4-install" % ("PASS" if await _test_p4_install() else "FAIL"))
+			get_tree().quit()
+			return
+		if arg == "--p4-selftest-p4-install-online":
+			# Needs the internet: installs the real p4 from Perforce (about
+			# 12 MB) into a throwaway folder and runs it. Also checks that
+			# every platform's folder exists. Run it after changing RELEASE.
+			_log("[selftest] %s: p4-install-online" % ("PASS" if await _test_p4_install_online() else "FAIL"))
+			get_tree().quit()
+			return
 		if arg == "--p4-selftest-connection-dialogs":
 			# Server-independent: run the connection dialogs' code. Nothing here
 			# can see how a dialog looks; it proves the dialogs open, answer and
@@ -4695,6 +4706,226 @@ func _run_cli_self_test_if_requested() -> void:
 
 
 ## Self-tests only: whether the OS would refuse a write to this file.
+# A web server just big enough for the installer: path -> bytes, 404 for the
+# rest. A path in _web_hang gets its headers and half its bytes, then nothing.
+var _web := TCPServer.new()
+var _web_files: Dictionary = {}
+var _web_hang: Dictionary = {}
+var _web_open: Array = []
+
+
+func _web_poll() -> void:
+	while _web.is_connection_available():
+		_web_open.append({"peer": _web.take_connection(), "asked": "", "out": PackedByteArray(), "sent": -1, "hang": false})
+	for c: Dictionary in _web_open.duplicate():
+		var peer: StreamPeerTCP = c.peer
+		peer.poll()
+		if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+			_web_open.erase(c)
+			continue
+		if c.sent < 0:
+			if peer.get_available_bytes() > 0:
+				c.asked += peer.get_utf8_string(peer.get_available_bytes())
+			if not String(c.asked).contains("\r\n\r\n"):
+				continue
+			var path := String(c.asked).get_slice(" ", 1)
+			var found := _web_files.has(path)
+			var body: PackedByteArray = _web_files.get(path, PackedByteArray())
+			c.out = ("HTTP/1.1 %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" \
+					% ["200 OK" if found else "404 Not Found", body.size()]).to_utf8_buffer()
+			c.hang = _web_hang.has(path)
+			c.out.append_array(body.slice(0, body.size() >> 1) if c.hang else body)
+			c.sent = 0
+		if c.sent < c.out.size():
+			var res: Array = peer.put_partial_data((c.out as PackedByteArray).slice(c.sent, c.sent + 1048576))
+			c.sent += int(res[1])
+		elif not c.hang:
+			peer.disconnect_from_host()
+
+
+## The files left in the throwaway install folder.
+func _install_leftovers() -> PackedStringArray:
+	return DirAccess.get_files_at(_own_p4_path.get_base_dir())
+
+
+func _test_p4_install() -> bool:
+	var ok := true
+	var check := func(what: String, passed: bool) -> bool:
+		_log("[selftest] %s %s" % ["ok:" if passed else "WRONG:", what])
+		return passed
+
+	# What to fetch, for every kind of computer.
+	var folders: Array = []
+	for pair in [["macOS", "arm64"], ["macOS", "x86_64"], ["Windows", "x86_64"], ["Windows", "arm64"],
+			["Linux", "x86_64"], ["Linux", "arm64"]]:
+		var p := P4Installer.platform_for(pair[0], pair[1])
+		folders.append("%s/%s" % [p.get("folder"), p.get("file")])
+	ok = check.call("platforms %s" % [folders], folders == ["bin.macosx12arm64/p4", "bin.macosx12x86_64/p4",
+			"bin.ntx64/p4.exe", "bin.ntx64/p4.exe", "bin.linux26x86_64/p4", "bin.linux26aarch64/p4"]) and ok
+	ok = check.call("no download for other computers", P4Installer.platform_for("Linux", "rv64").is_empty()
+			and P4Installer.platform_for("FreeBSD", "x86_64").is_empty()) and ok
+	var h1 := "a".repeat(64)
+	var h2 := "B".repeat(64)
+	var sums := "%s *p4d\r\n%s *p4\r\nshort *p4.exe\r\n" % [h1, h2]
+	ok = check.call("checksum list", P4Installer.checksum_in(sums, "p4") == h2.to_lower()
+			and P4Installer.checksum_in(sums, "p4.exe").is_empty()
+			and P4Installer.checksum_in("<html>p4</html>", "p4").is_empty()) and ok
+	ok = check.call("default place is outside the project: %s" % P4Installer.default_path(),
+			P4Installer.default_path().is_absolute_path()
+			and not P4Installer.default_path().begins_with(ProjectSettings.globalize_path("res://"))) and ok
+
+	# The real thing, with this computer's own p4 as the download.
+	var platform := P4Installer.this_platform()
+	var out := []
+	OS.execute("where" if OS.get_name() == "Windows" else "/usr/bin/which", ["p4"], out)
+	var here := "" if out.is_empty() else String(out[0]).strip_edges().get_slice("\n", 0).strip_edges()
+	var program := FileAccess.get_file_as_bytes(here)
+	if program.is_empty() or platform.is_empty():
+		_log("[selftest] no p4 on PATH to serve (%s)" % here)
+		return false
+	if _web.listen(0, "127.0.0.1") != OK:
+		_log("[selftest] couldn't listen")
+		return false
+	get_tree().process_frame.connect(_web_poll)
+	_p4_download_url = "http://127.0.0.1:%d/r" % _web.get_local_port()
+	var root := ProjectSettings.globalize_path("user://p4 install test")
+	_own_p4_path = root.path_join("P4Godot").path_join(String(platform.file))
+	var web_dir := "/r/%s/" % platform.folder
+	var hash_of := func(bytes: PackedByteArray) -> String:
+		var ctx := HashingContext.new()
+		ctx.start(HashingContext.HASH_SHA256)
+		ctx.update(bytes)
+		return ctx.finish().hex_encode()
+	var sums_for := func(bytes: PackedByteArray) -> PackedByteArray:
+		return ("%s *%s\n" % [hash_of.call(bytes), platform.file]).to_utf8_buffer()
+
+	# Every way it can go wrong leaves nothing behind.
+	var err: String = await _install_p4()
+	ok = check.call("server without the file: %s" % err, err.contains("404")) and ok
+	_web_files[web_dir + "SHA256SUMS"] = "nothing here\n".to_utf8_buffer()
+	_web_files[web_dir + platform.file] = program
+	err = await _install_p4()
+	ok = check.call("no checksum: %s" % err, err.contains("no entry")) and ok
+	_web_files[web_dir + "SHA256SUMS"] = ("%s *%s\n" % [h1, platform.file]).to_utf8_buffer()
+	err = await _install_p4()
+	ok = check.call("wrong checksum: %s" % err, err.contains("didn't match")) and ok
+	ok = check.call("nothing left behind %s" % _install_leftovers(), _install_leftovers().is_empty()) and ok
+	if OS.get_name() == "macOS":
+		# Right checksum, but not Perforce's program.
+		var fake := "#!/bin/sh\necho Perforce\n".to_utf8_buffer()
+		_web_files[web_dir + "SHA256SUMS"] = sums_for.call(fake)
+		_web_files[web_dir + platform.file] = fake
+		err = await _install_p4()
+		ok = check.call("unsigned: %s" % err, err.contains("isn't signed") and _install_leftovers().is_empty()) and ok
+		ok = check.call("another developer's signature is refused",
+				P4Installer.signed_by_perforce(here) and not P4Installer.signed_by_perforce(here, "AAAAAAAAAA")) and ok
+		_web_files[web_dir + platform.file] = program
+	_web_files[web_dir + "SHA256SUMS"] = sums_for.call(program)
+
+	# Cancel once half of it is here and the server has gone quiet, which is
+	# when a blocking read would freeze the editor.
+	_web_hang[web_dir + platform.file] = true
+	var installer := P4Installer.new()
+	installer.base_url = _p4_download_url
+	installer.install_path = _own_p4_path
+	add_child(installer)
+	var half := program.size() >> 1
+	var quiet := [0]
+	var cancel_when_half := func() -> void:
+		if installer.total == program.size() and installer.received >= half:
+			quiet[0] += 1
+			if quiet[0] == 60:
+				installer.cancel()
+	get_tree().process_frame.connect(cancel_when_half)
+	err = await installer.run()
+	get_tree().process_frame.disconnect(cancel_when_half)
+	installer.queue_free()
+	ok = check.call("cancelled (%s), left %s" % [err, _install_leftovers()],
+			err == P4Installer.CANCELLED and _install_leftovers().is_empty()) and ok
+	_web_hang.clear()
+
+	# The question and its three answers.
+	_p4_bin = ""
+	_selftest_answer_queue = ["cancel"]
+	ok = check.call("Not Now", not await _offer_p4_install() and _p4_bin.is_empty()
+			and _install_leftovers().is_empty()) and ok
+	_selftest_auto_answer = "confirm" # closes the alerts
+	_selftest_shown.clear()
+	var impostor := root.path_join("p4v.exe")
+	var fw := FileAccess.open(impostor, FileAccess.WRITE)
+	fw.store_string("not p4")
+	fw.close()
+	var settings := EditorInterface.get_editor_settings()
+	var setting_before: Variant = settings.get_setting(P4_PATH_SETTING)
+	_selftest_answer_queue = ["extra", "extra"]
+	_selftest_typed = [impostor, here]
+	var chose: bool = await _offer_p4_install()
+	var alerted := "\n".join(_selftest_shown).contains("isn't a working p4")
+	ok = check.call("choosing the file: refused P4V, took %s" % _p4_bin, chose and alerted and _p4_bin == here
+			and settings.get_setting(P4_PATH_SETTING) == here) and ok
+	settings.set_setting(P4_PATH_SETTING, setting_before)
+	_p4_bin = ""
+	_selftest_answer_queue = ["confirm"]
+	var installed: bool = await _offer_p4_install()
+	var info := await _p4_exec(["-V"])
+	ok = check.call("Install p4: %s" % _p4_bin, installed and _p4_bin == _own_p4_path
+			and info.exit_code == 0 and _install_leftovers() == PackedStringArray([platform.file])) and ok
+	# Leftovers of a quit mid-download go once they are old; p4 stays.
+	var stale := _own_p4_path + ".123.part-AbCdEf"
+	fw = FileAccess.open(stale, FileAccess.WRITE)
+	fw.store_string("half")
+	fw.close()
+	P4Installer.drop_stale_parts(_own_p4_path, P4Installer.STALE_PART_SEC)
+	var kept_new := FileAccess.file_exists(stale)
+	P4Installer.drop_stale_parts(_own_p4_path, -5)
+	ok = check.call("old leftovers are removed", kept_new and not FileAccess.file_exists(stale)
+			and FileAccess.file_exists(_own_p4_path)) and ok
+	# A second install replaces the first.
+	err = await _install_p4()
+	ok = check.call("installing again: '%s'" % err, err.is_empty() and _use_p4_at(_own_p4_path)) and ok
+
+	# A p4 the user has wins; ours is found when there is no other.
+	ok = check.call("the user's own p4 comes first", _resolve_p4_bin() == "p4") and ok
+	var path_before := OS.get_environment("PATH")
+	if OS.get_name() == "macOS" and not (FileAccess.file_exists("/usr/local/bin/p4")
+			or FileAccess.file_exists("/opt/homebrew/bin/p4")):
+		OS.set_environment("PATH", "/usr/bin:/bin")
+		ok = check.call("ours is found on its own", _resolve_p4_bin() == _own_p4_path) and ok
+		OS.set_environment("PATH", path_before)
+
+	get_tree().process_frame.disconnect(_web_poll)
+	_web.stop()
+	DirAccess.remove_absolute(_own_p4_path)
+	DirAccess.remove_absolute(impostor)
+	DirAccess.remove_absolute(_own_p4_path.get_base_dir())
+	DirAccess.remove_absolute(root)
+	return ok
+
+
+func _test_p4_install_online() -> bool:
+	var ok := true
+	for pair in [["macOS", "arm64"], ["macOS", "x86_64"], ["Windows", "x86_64"], ["Linux", "x86_64"], ["Linux", "arm64"]]:
+		var p := P4Installer.platform_for(pair[0], pair[1])
+		var http := HTTPRequest.new()
+		add_child(http)
+		http.request("%s/%s/SHA256SUMS" % [P4Installer.BASE_URL, p.folder])
+		var res: Array = await http.request_completed
+		http.queue_free()
+		var listed: bool = res[1] == 200 and not P4Installer.checksum_in(
+				(res[3] as PackedByteArray).get_string_from_utf8(), p.file).is_empty()
+		_log("[selftest] %s listed=%s" % [pair, listed])
+		ok = ok and listed
+	var root := ProjectSettings.globalize_path("user://p4 online test")
+	_own_p4_path = root.path_join(String(P4Installer.this_platform().file))
+	var began := Time.get_ticks_msec()
+	var err: String = await _install_p4()
+	var runs := err.is_empty() and _use_p4_at(_own_p4_path)
+	_log("[selftest] error='%s' runs=%s version=%s in %d ms" % [err, runs, _p4_version, Time.get_ticks_msec() - began])
+	DirAccess.remove_absolute(_own_p4_path)
+	DirAccess.remove_absolute(root)
+	return ok and runs and is_equal_approx(_p4_version, float(P4Installer.RELEASE.trim_prefix("r")) + 2000.0)
+
+
 func _selftest_is_read_only(global_path: String) -> bool:
 	if OS.get_name() == "Windows":
 		return FileAccess.get_read_only_attribute(global_path)
@@ -5183,6 +5414,7 @@ func _gui_test_dialogs() -> bool:
 				"Found a workspace whose root contains this project.\nWorkspace to use for this project " +
 				"(stored per-project, per-user):"), PackedStringArray(["dev-ws  (C:/Projects/Game)",
 				"dev-laptop  (D:/Work/Game)"]), 0, "Use This Workspace", CHANGE_SERVER_TEXT))
+	await _gui_capture("dialog-install-p4", func() -> void: _offer_p4_install())
 	await _gui_capture("dialog-password", func() -> void:
 		_show_input_dialog("Log In to Perforce", "Password for dev on ssl:perforce.example.com:1666:", "", false,
 				"Log In", true))

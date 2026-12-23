@@ -26,6 +26,7 @@ Setup:
 | 7 | Quit Godot. Delete the project's `.godot/` folder. Relaunch from the Dock. | Import runs with no "Safe save failed" or "Cannot open file" errors. Afterwards `p4 opened` is empty (or lists only real `.import` changes), and `ls -l *.import` shows them read-only. |
 | 8 | Right-click a tracked `.png` → **P4 → Check Out**. | `p4 opened` lists the `.png` and its `.png.import`. Revert afterwards. |
 | 9 | Editor Settings → search "Executable Path". Set it to a bad path and restart Godot. | The setting exists under **Perforce**. After the restart the Log names the bad setting and falls back to the Homebrew p4. Clear it again. |
+| 10 | On a Mac with no `p4` (`brew uninstall --cask p4`, or a new user account and no `/usr/local/bin/p4`), open the project from the Dock and press **Install p4**. | A progress window, then setup continues by asking for the server. No macOS security warning. The Log says `Using p4 at .../Library/Application Support/P4Godot/p4`. Restart Godot: it doesn't ask again. |
 
 If a step fails, turn on **Verbose log** in the settings menu, repeat it,
 and save the Log contents.

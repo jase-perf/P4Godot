@@ -16,7 +16,7 @@ GODOT="${1:-${GODOT:-godot}}"
 [ $# -gt 0 ] && shift
 TESTS="parse-ztag history shelves editor-menus watch sync-report submit-verdict p4-answers save-guards prewrite unchanged-save exec-quoting
 diff-align dismiss-dialog build-change-spec fs-menu fstat-summary delete-action
-connection-store connection-dialogs progress streamed-exec breaker dial"
+connection-store connection-dialogs p4-install progress streamed-exec breaker dial"
 [ $# -gt 0 ] && TESTS="$*"
 
 if ! "$GODOT" --version >/dev/null 2>&1; then
@@ -46,6 +46,8 @@ if [ -n "$APPDATA" ] && command -v cygpath >/dev/null 2>&1; then
 	LOCALAPPDATA="$(cygpath -w "$work/cache")"
 	export APPDATA LOCALAPPDATA
 fi
+# Godot on macOS ignores both and keeps everything under ~/Library.
+if [ "$(uname -s)" = "Darwin" ]; then mkdir -p "$work/home"; export HOME="$work/home"; fi
 # No test here may depend on a server. Pointing p4 at a closed local port
 # makes any that does fail quickly instead of passing on a developer's machine.
 export P4PORT="127.0.0.1:1"

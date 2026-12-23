@@ -72,11 +72,10 @@ You do two things in P4V, Perforce's desktop app, and the rest in Godot.
   `ssl:perforce.example.com:1666`. No server yet? Perforce is
   [free for up to five users](https://www.perforce.com/products/helix-core).
 - **P4V.** [Download it here.](https://www.perforce.com/downloads/helix-visual-client-p4v)
-  On Windows, leave every box ticked in the installer: one of them is `p4`,
-  the small program P4Godot runs for you behind the scenes. On macOS and
-  Linux, `p4` is a
-  [separate download](https://www.perforce.com/downloads/helix-command-line-client-p4)
-  (on macOS, `brew install --cask p4` also works).
+
+P4Godot also runs `p4`, a small Perforce program, behind the scenes. You don't
+have to install it yourself: if your computer doesn't have it, P4Godot offers
+to download it from Perforce the first time you open your project.
 
 ### In P4V: download the project
 
@@ -116,7 +115,8 @@ Now your project has been downloaded to your workspace folder and you can use th
      right-click that file → **Check Out**, and tick the box again.
 
    *You should see* the **P4G** tab appear.
-5. **Connect.** P4Godot asks for any information it needs,
+5. **Connect.** If P4Godot says it couldn't find `p4`, press **Install p4**.
+   Then P4Godot asks for any information it needs,
    which is usually your password and potentially your server address. Pick the
    workspace you made in step 2.
    *You should see* your user name and workspace in the P4G toolbar.
@@ -714,8 +714,16 @@ contents really changed, P4Godot checks it out afterwards.
   circular-arrow button at the left end of the P4G toolbar), to rerun
   connection setup. It names what's missing. The P4 Log window (toolbar →
   **Log**) shows the exact error.
-- **"Couldn't find the p4 command-line client."** Install `p4` (see
-  [Quick start](#quick-start)) and press Refresh. P4Godot looks on your
+- **"P4Godot needs p4..., and couldn't find it on this computer."** Press
+  **Install p4**. It downloads `p4` from Perforce, checks it against the
+  checksum Perforce publishes (and Perforce's signature on macOS), and puts it
+  in your own application data folder, so it needs no administrator password.
+  Only P4Godot uses that copy; it isn't added to your `PATH`. Behind a proxy,
+  set it in **Editor Settings → Network → HTTP Proxy**.
+
+  Already have `p4`? Choose **I Have It Already...** and pick the file, or
+  [install it yourself](https://www.perforce.com/downloads/helix-command-line-client-p4)
+  and press Refresh; your own copy is always used first. P4Godot looks on your
   `PATH`, then in `C:\Program Files\Perforce` on Windows and Homebrew's
   folders on macOS — that fallback exists because apps launched from the macOS
   Dock don't see your shell's `PATH`. If your copy is somewhere else again, set
