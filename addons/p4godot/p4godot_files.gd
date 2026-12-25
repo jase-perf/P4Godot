@@ -7,10 +7,8 @@ extends "p4godot_core.gd"
 
 ## Shown wherever an action needs Perforce and there's no connection. One
 ## constant because six copies of it drifted apart.
-const NOT_CONNECTED_MESSAGE := ("Godot isn't connected to Perforce, so it can't do " +
-		"this.\n\nOpen the P4G panel - normally at the bottom of the editor - and press " +
-		"the circular-arrow Refresh button. It walks you through connecting. The \"Log\" " +
-		"button in that panel shows what went wrong.")
+const NOT_CONNECTED_MESSAGE := ("Not connected to the Perforce server.\n\nTo connect, press " +
+		"Set Up Connection... in the P4Godot panel. See the P4Godot log for details.")
 
 # res:// path -> true while WE are reloading that file from disk. Refilling a
 # script tab emits text_changed exactly like typing does; without this, our
@@ -198,25 +196,22 @@ func _handle_edit_inner(res_path: String) -> void:
 		await _prompt_then_checkout(res_path)
 	else:
 		_pending_save_checkout[res_path] = true
-		_log("'%s' was edited but isn't checked out - it will be handled when you save." % res_path)
+		_log("%s was edited but isn't checked out." % res_path)
 
 
 func _prompt_then_checkout(res_path: String) -> void:
-	_log("'%s' isn't checked out - prompting..." % res_path)
+	_log("%s isn't checked out." % res_path)
 	var choices: Array = await _pending_changelist_choices()
 	var picked: Dictionary = await _show_checkout_target_dialog(
-			("Check out '%s'?\n\nChecking out tells Perforce you're editing this file. " +
-			"Godot can't save it until you do, and your team can see it's in use.\n\n" +
-			"If you don't, the file is reloaded from disk and any unsaved edits to it " +
-			"are lost - for a scene, that's all of its unsaved edits, not just this one.")
-					% res_path,
-			"Check Out", "Discard My Changes", choices)
+			("Check out %s?\n\nDiscard Changes reloads the file from disk. All unsaved changes " +
+			"to it will be lost.") % res_path,
+			"Check Out", "Discard Changes", choices)
 	if picked.ok:
 		var result: Dictionary = await _do_checkout(res_path, picked.change)
 		if not result.ok:
 			await _on_edit_checkout_failed(res_path, result.reason)
 	else:
-		_log("Declined checkout of '%s' - discarding the in-editor change and reloading from disk..." % res_path)
+		_log("Discarding unsaved changes to %s and reloading it from disk..." % res_path)
 		# Suppress re-prompting only when the discard could NOT be confirmed.
 		# A reload that silently failed leaves the change sitting in the
 		# editor, and every keystroke after it would prompt again. A
@@ -236,19 +231,16 @@ func _prompt_then_checkout(res_path: String) -> void:
 ## lock clears) or discard the change now.
 func _on_edit_checkout_failed(res_path: String, reason: String) -> void:
 	var keep: bool = await _show_confirm_dialog(
-			("Perforce won't let you edit '%s' right now - %s.\n\n" +
-			"That usually means a teammate is working on the same file, and only they " +
-			"can change it until they're done. Ask them to send their work to the " +
-			"server or set it aside.\n\n" +
-			"Your edit is still here in Godot. Keep it and Godot will try again each " +
-			"time you save.") % [res_path, reason],
-			"Keep My Edit", "Throw It Away")
+			("Can't check out %s: %s.\n\nKeep your changes in the editor and try again when " +
+			"you save, or discard them? Discarding reloads the file from disk, and all " +
+			"unsaved changes to it will be lost.") % [res_path, reason.trim_suffix(".")],
+			"Keep Editing", "Discard Changes")
 	if keep:
 		# Also stops _handle_edit() from re-prompting on every keystroke.
 		_pending_save_checkout[res_path] = true
-		_log("Keeping in-editor changes to '%s'; checkout will be retried on save." % res_path)
+		_log("Kept the unsaved changes to %s. P4Godot will try to check it out again when you save." % res_path)
 	else:
-		_log("Discarding the in-editor change to '%s' and reloading from disk..." % res_path)
+		_log("Discarding unsaved changes to %s and reloading it from disk..." % res_path)
 		if not await _reload_path(res_path):
 			_declined_this_session[res_path] = true
 
@@ -278,7 +270,7 @@ func _apply_changes() -> void:
 		# that aren't checked out follow the no-checkout save paths (and on
 		# macOS/Linux are left writable so a sync can't overwrite them).
 		if not _pending_save_checkout.is_empty():
-			_log("Saving without checking out %s - the Perforce server isn't answering. Check out or Reconcile once it's back." % ", ".join(_pending_save_checkout.keys()))
+			_log("Can't connect to the Perforce server. Not checked out before saving: %s. Check out the files or use Reconcile... once connected." % ", ".join(_pending_save_checkout.keys()))
 		for res_path: String in _pending_save_checkout.keys():
 			_rescue_skip_frame[res_path] = Engine.get_process_frames()
 		if checkout_on_save_checkbox.button_pressed:
@@ -292,32 +284,28 @@ func _apply_changes() -> void:
 				# can't fail, so the save doesn't wait on the server. The
 				# post-save handlers check it out once it has landed.
 				continue
-			_log("Checking out '%s' before saving..." % res_path)
+			_log("Checking out %s before saving..." % res_path)
 			var result: Dictionary = _do_checkout_sync(res_path)
 			if not result.ok:
-				failures.append("- '%s': %s" % [res_path, result.reason])
+				failures.append("- %s: %s" % [res_path, result.reason])
 				# The write that follows will fail too; the alert below already
 				# explains why, so don't ALSO queue the failed-save rescue dialog.
 				_rescue_skip_frame[res_path] = Engine.get_process_frames()
 		if not failures.is_empty():
 			if OS.get_name() == "Windows":
-				_show_alert(("Perforce wouldn't let you edit these files, so Godot couldn't " +
-						"save them:\n\n%s\n\n" +
-						"Your changes are still here in the editor - nothing is lost. The note " +
-						"beside each file says why; most often a teammate is working on it, and " +
-						"you have to wait for them to send their work to the server or set it " +
-						"aside. Godot tries again every time you save.")
-						% "\n".join(failures))
+				_show_alert(("Couldn't save %s because checking out failed:\n\n%s\n\n" +
+						"Your changes are still in the editor. P4Godot tries to check out " +
+						"again each time you save.")
+						% [_count(failures.size(), "file"), "\n".join(failures)])
 			else:
 				# macOS/Linux saves replace the file by rename, which a read-only
 				# target doesn't block: the write lands anyway (_scene_saved_probe
 				# and _on_resource_saved then leave the file writable).
-				_show_alert(("Perforce wouldn't let you edit these files:\n\n%s\n\n" +
-						"Your work IS saved on disk, so nothing is lost - but Perforce doesn't " +
-						"know about it, which means your team won't get it. Godot tries again " +
-						"each time you save. You can also press \"Reconcile...\" in the P4G " +
-						"panel, which finds changed files and tells Perforce about them.")
-						% "\n".join(failures))
+				_show_alert(("Couldn't check out %s:\n\n%s\n\n" +
+						"Your changes are saved on disk but aren't in a changelist, so they " +
+						"won't be submitted. P4Godot tries again each time you save. You can " +
+						"also use Reconcile... in the P4Godot panel.")
+						% [_count(failures.size(), "file"), "\n".join(failures)])
 		# Only with checkout-on-save on: the pass ends by checking out whatever
 		# the save changed. With it off, a read-only file's save fails and the
 		# rescue dialog asks first.
@@ -531,10 +519,10 @@ func _finish_prewrite_pass() -> void:
 			_set_file_writable(global_path, false)
 			DirAccess.remove_absolute(backup)
 			if cur != old:
-				_log("Save of '%s' only changed line endings - left unopened." % res_path)
+				_log("Saved %s with only line-ending changes, so it wasn't checked out." % res_path)
 			continue
 		DirAccess.remove_absolute(backup)
-		_log("'%s' changed on save while not checked out - checking it out to keep the changelist accurate." % res_path)
+		_log("Checking out %s because saving changed it..." % res_path)
 		var result: Dictionary = await _do_checkout(res_path)
 		if result.ok or _shutting_down:
 			continue
@@ -545,13 +533,15 @@ func _finish_prewrite_pass() -> void:
 		# (Its next save retries the checkout via the "saved while not checked
 		# out" path in _scene_saved_probe / _on_resource_saved.)
 		_set_file_writable(global_path, true)
-		_show_alert(("Godot saved '%s', but Perforce wouldn't record the change - %s.\n\n" +
-				"Your work is safe on your computer. Perforce still doesn't know about " +
-				"it, so your team won't get it yet, and Godot has left the file unlocked " +
-				"so that downloading the latest version can't overwrite what you wrote. " +
-				"Godot tries again each time you save; \"Reconcile...\" in the P4G panel " +
-				"also picks it up once the file is free.")
-				% [res_path, result.reason])
+		_show_alert(_saved_not_checked_out_text(res_path, result.reason))
+
+
+## The alert for a save that landed on disk while the check-out failed.
+func _saved_not_checked_out_text(res_path: String, reason: String) -> String:
+	return ("Saved %s, but couldn't check it out: %s.\n\n" +
+			"Your changes are on disk but aren't in a changelist, so they won't be " +
+			"submitted. P4Godot tries again each time you save. You can also use " +
+			"Reconcile... in the P4Godot panel.") % [res_path, reason.trim_suffix(".")]
 
 
 ## Flip the OS-level write protection Perforce puts on unopened files.
@@ -593,7 +583,7 @@ func _protect_landed_save(res_path: String, global_path: String) -> void:
 	if OS.get_name() == "Windows" or FileAccess.open(global_path, FileAccess.READ_WRITE) != null:
 		return
 	if _set_file_writable(global_path, true):
-		_log("'%s' was saved while Perforce couldn't be asked about it - left writable so a sync can't overwrite it. Run Reconcile once Perforce is reachable." % res_path)
+		_log("Saved %s, but couldn't get its status from the Perforce server. The file was left writable so Get Latest won't overwrite it. Use Reconcile... once connected." % res_path)
 
 
 func _sweep_cache_dir() -> void:
@@ -762,17 +752,16 @@ func _checkout_reimported(global_paths: Array) -> void:
 	if global_paths.size() > 5:
 		sample += ", ..."
 	if not checkout_on_save_checkbox.button_pressed or not await _ensure_identity():
-		_log("Reimport changed %d .import file(s) that aren't checked out - left writable for Reconcile: %s"
-				% [global_paths.size(), sample])
+		_log("Reimport changed %s that weren't checked out. Use Reconcile... to add them to a changelist: %s"
+				% [_count(global_paths.size(), ".import file"), sample])
 		return
 	if global_paths.size() > REIMPORT_CONFIRM_THRESHOLD:
-		var ok: bool = await _show_confirm_dialog(("Godot rewrote the settings files for %d " +
-				"imported assets (this normally happens after a Godot update, or when import " +
-				"settings change).\n\nTell Perforce you changed them? If not, they're left as " +
-				"they are, and the \"Reconcile...\" button in the P4G panel can pick them up " +
-				"later.") % global_paths.size(), "Check Out", "Not Now")
+		var ok: bool = await _show_confirm_dialog(("Check out %s changed by " +
+				"a reimport?\n\nThis is normal after a Godot update or a change to import " +
+				"settings. To check them out later, use Reconcile... in the P4Godot panel.")
+				% _count(global_paths.size(), ".import file"), "Check Out", "Not Now")
 		if not ok:
-			_log("Left %d changed .import file(s) writable and unopened - Reconcile picks them up." % global_paths.size())
+			_log("%s changed by a reimport weren't checked out. Use Reconcile... to check them out later." % _count(global_paths.size(), ".import file"))
 			return
 	var opened := {}
 	for i in range(0, global_paths.size(), 50):
@@ -786,10 +775,10 @@ func _checkout_reimported(global_paths: Array) -> void:
 	for p: String in global_paths:
 		if not opened.has(p.replace("\\", "/").to_lower()):
 			failed.append(ProjectSettings.localize_path(p))
-	_log("Reimport changed %d .import file(s); checked out %d." % [global_paths.size(),
+	_log("Reimport changed %s. Checked out %d." % [_count(global_paths.size(), ".import file"),
 			global_paths.size() - failed.size()])
 	if not failed.is_empty():
-		_log("Couldn't check out (left writable for Reconcile): %s" % ", ".join(failed))
+		_log("Couldn't check out %s. Use Reconcile... to try again." % ", ".join(failed))
 	_request_refresh()
 
 
@@ -836,7 +825,7 @@ func _scene_saved_probe(path: String) -> void:
 	if not checkout_was_refused_this_save \
 			and FileAccess.open(global_path, FileAccess.READ_WRITE) == null \
 			and _failed_write_was_unchanged(global_path):
-		_log("Save of '%s' failed (read-only), but its content is unchanged - nothing was lost, no checkout needed." % res_path)
+		_log("Couldn't save %s because it's read-only. It has no changes, so nothing was lost." % res_path)
 		_queue_error_dialog_dismissal(res_path)
 		return
 	# Decided now, before any await: the mtime test in _save_landed only holds
@@ -876,22 +865,17 @@ func _scene_saved_probe(path: String) -> void:
 		if result.get("unchanged", false):
 			return # Untouched Ctrl+S; the file keeps its mode (writable in allwrite).
 		if result.ok:
-			_log("'%s' was saved while not checked out - checked it out to keep the changelist accurate." % res_path)
+			_log("Checked out %s after it was saved." % res_path)
 		else:
 			_set_file_writable(global_path, true)
-			_show_alert(("Godot saved '%s', but Perforce wouldn't record the change - %s.\n\n" +
-					"Your work is safe on your computer, but Perforce doesn't know about " +
-					"it, so it won't reach your team. Once whoever is using the file lets " +
-					"go of it, right-click the file in the FileSystem dock and choose " +
-					"'P4 > Check Out' - or press \"Reconcile...\" in the P4G panel - so the " +
-					"change joins your list of pending changes.") % [res_path, result.reason])
+			_show_alert(_saved_not_checked_out_text(res_path, result.reason))
 		return
 
 	if checkout_was_refused_this_save:
-		_log("Save of '%s' failed (checkout was refused this save - see above)." % res_path)
+		_log("Couldn't save %s because it couldn't be checked out." % res_path)
 		return
 
-	_log("Save of '%s' failed: the file is read-only and not checked out." % res_path)
+	_log("Couldn't save %s because it isn't checked out." % res_path)
 	# Batch: Save All emits one scene_saved per failed scene - queue them all
 	# into ONE rescue dialog instead of a popup per file.
 	if not _rescue_paths.has(res_path):
@@ -945,7 +929,7 @@ func _dependency_writes_probe(scene_path: String) -> void:
 		if _fresh_failed_write_tmp(global_path).is_empty():
 			continue
 		if _failed_write_was_unchanged(global_path):
-			_log("Resource '%s' failed to write (read-only), but its content is unchanged - no checkout needed." % dep_path)
+			_log("Couldn't save %s because it's read-only. It has no changes, so nothing was lost." % dep_path)
 			_queue_error_dialog_dismissal(dep_path)
 			continue
 		failed.append({"dep_path": dep_path, "global_path": global_path})
@@ -960,10 +944,10 @@ func _dependency_writes_probe(scene_path: String) -> void:
 		if result.get("unchanged", false):
 			continue
 		if result.ok:
-			_log("Saving '%s' also wrote '%s' - checked it out to keep the changelist accurate." % [scene_path, dep_path])
+			_log("Checked out %s, which was saved with %s." % [dep_path, scene_path])
 		else:
 			_set_file_writable(ProjectSettings.globalize_path(dep_path), true)
-			_log("Saving '%s' also wrote '%s', which couldn't be checked out (%s) - left writable so a sync can't overwrite it." % [scene_path, dep_path, result.reason])
+			_log("Couldn't check out %s, which was saved with %s: %s. The file was left writable so Get Latest won't overwrite it." % [dep_path, scene_path, String(result.reason).trim_suffix(".")])
 	for entry: Dictionary in failed:
 		var dep_path := String(entry.dep_path)
 		if not await _needs_checkout(String(entry.global_path)):
@@ -973,7 +957,7 @@ func _dependency_writes_probe(scene_path: String) -> void:
 		# dependency may have queued (or checked out) the file meanwhile.
 		if _checked_out_this_session.has(dep_path) or _rescue_paths.has(dep_path):
 			continue
-		_log("Saving '%s' also failed to write its resource '%s' (read-only and not checked out)." % [scene_path, dep_path])
+		_log("Couldn't save %s, used by %s, because it isn't checked out." % [dep_path, scene_path])
 		_rescue_paths.append(dep_path)
 		if not _rescue_scheduled:
 			_rescue_scheduled = true
@@ -1107,19 +1091,15 @@ func _run_error_dialog_dismissal() -> void:
 	if found:
 		return
 	if _rescue_scheduled or not _rescue_paths.is_empty() or _dialog_busy:
-		_log("No changes in %s; the error dialog also reports a real failure, leaving it up." % ", ".join(PackedStringArray(names)))
+		_log("No changes to save in %s. Godot's error dialog may list other files that weren't saved." % ", ".join(PackedStringArray(names)))
 		return
 	var msg: String
 	if names.size() == 1:
-		msg = ("'%s' has no changes to save - the file on disk already matches " +
-				"what the editor tried to write. Nothing was lost and no checkout " +
-				"is needed; the editor's \"Unable to write to file\" message can " +
-				"be ignored.") % names[0]
+		msg = ("%s has no changes to save, so nothing was lost. You can ignore Godot's " +
+				"\"Unable to write to file\" message.") % names[0]
 	else:
-		msg = ("These files have no changes to save - what the editor tried to " +
-				"write already matches what's on disk:\n\n%s\n\nNothing was lost " +
-				"and no checkout is needed; the editor's \"Unable to write to " +
-				"file\" message can be ignored.") % _file_listing(names)
+		msg = ("These files have no changes to save, so nothing was lost:\n\n%s\n\n" +
+				"You can ignore Godot's \"Unable to write to file\" message.") % _file_listing(names)
 	await _show_alert(msg)
 
 
@@ -1215,17 +1195,15 @@ func _run_rescue_flow() -> void:
 	var message: String
 	var ok_text: String
 	if paths.size() == 1:
-		message = ("Godot couldn't save '%s'.\n\nPerforce keeps files locked until you " +
-				"tell it you're editing them, and you haven't yet for this one. Tell " +
-				"Perforce now and save again?") % paths[0]
+		message = ("Can't save %s because it isn't checked out.\n\n" +
+				"Check it out and save again?") % paths[0]
 		ok_text = "Check Out and Save"
 	else:
 		var lines: Array = []
 		for p in paths:
-			lines.append("- '%s'" % p)
-		message = ("Godot couldn't save these files:\n\n%s\n\nPerforce keeps files " +
-				"locked until you tell it you're editing them, and you haven't yet " +
-				"for these. Tell Perforce now and save them again?") % "\n".join(lines)
+			lines.append("- %s" % p)
+		message = ("Can't save %s because they aren't checked out:\n\n%s\n\n" +
+				"Check them out and save again?") % [_count(paths.size(), "file"), "\n".join(lines)]
 		ok_text = "Check Out All and Save"
 
 	var choices: Array = await _pending_changelist_choices()
@@ -1234,7 +1212,7 @@ func _run_rescue_flow() -> void:
 	var picked: Dictionary = await _show_checkout_target_dialog(message, ok_text,
 			"Leave Unsaved", choices)
 	if not picked.ok:
-		_log("File(s) remain unsaved. Check them out (FileSystem dock 'P4 > Check Out', or `p4 edit`) when you're ready.")
+		_log("Not saved: %s. Check out the files, then save again." % ", ".join(paths))
 		return
 
 	var succeeded: Array = []
@@ -1246,13 +1224,12 @@ func _run_rescue_flow() -> void:
 			succeeded.append(res_path)
 		else:
 			failed_paths.append(res_path)
-			failures.append("- '%s': %s" % [res_path, result.reason])
+			failures.append("- %s: %s" % [res_path, result.reason])
 	if not failures.is_empty():
-		await _show_alert(("Perforce wouldn't let you edit these files:\n\n%s\n\n" +
-				"They stay unsaved until whoever is using them finishes - ask them to " +
-				"send their work to the server or set it aside. Your changes are still " +
-				"in the editor; save again once the files are free.")
-				% "\n".join(failures))
+		await _show_alert(("Couldn't check out %s:\n\n%s\n\n" +
+				"Your changes are still in the editor but aren't saved. Save again once " +
+				"the files can be checked out.")
+				% [_count(failures.size(), "file"), "\n".join(failures)])
 	if succeeded.is_empty():
 		return
 
@@ -1260,7 +1237,7 @@ func _run_rescue_flow() -> void:
 	# writes during this retry don't queue yet another rescue dialog.
 	for res_path: String in failed_paths:
 		_rescue_skip_frame[res_path] = Engine.get_process_frames()
-	_log("Checked out %s - saving again..." % ", ".join(succeeded))
+	_log("Checked out %s. Saving again..." % ", ".join(succeeded))
 	# The failed attempt's safe-save temp is litter now (Reconcile would offer
 	# to add it); the retry writes the real file.
 	for res_path: String in succeeded:
@@ -1280,13 +1257,13 @@ func _run_rescue_flow() -> void:
 			# so write it out directly.
 			var res := ResourceLoader.load(res_path)
 			if res == null:
-				_log("Could not reload '%s' to save it." % res_path)
+				_log("Couldn't load %s to save it." % res_path)
 				continue
 			var err := ResourceSaver.save(res, res_path)
 			if err == OK:
-				_log("Saved '%s'." % res_path)
+				_log("Saved %s." % res_path)
 			else:
-				_log("Saving '%s' still failed (error %d)." % [res_path, err])
+				_log("Couldn't save %s (error %d)." % [res_path, err])
 	if scenes.is_empty():
 		return
 	var scene_root := EditorInterface.get_edited_scene_root()
@@ -1338,15 +1315,10 @@ func _on_resource_saved(res: Resource) -> void:
 	if result.get("unchanged", false):
 		return # Untouched Ctrl+S; the file keeps its mode (writable in allwrite).
 	if result.ok:
-		_log("'%s' was saved while not checked out - checked it out to keep the changelist accurate." % res_path)
+		_log("Checked out %s after it was saved." % res_path)
 	else:
 		_set_file_writable(global_path, true)
-		_show_alert(("Godot saved '%s', but Perforce wouldn't record the change - %s.\n\n" +
-				"Your work is safe on your computer, but Perforce doesn't know about it, " +
-				"so it won't reach your team. Once whoever is using the file lets go of " +
-				"it, right-click the file in the FileSystem dock and choose 'P4 > Check " +
-				"Out' - or press \"Reconcile...\" in the P4G panel - so the change joins " +
-				"your list of pending changes.") % [res_path, result.reason])
+		_show_alert(_saved_not_checked_out_text(res_path, result.reason))
 
 
 # ---------------------------------------------------------------------------
@@ -1360,9 +1332,20 @@ func _reconcile_preview() -> Array:
 	return _parse_ztag(await _p4_exec(["-ztag", "reconcile", "-n", _project_scope()]))
 
 
+const REVERT_UNCHANGED_PREVIEW := ["-ztag", "revert", "-a", "-n"]
+
+
 ## Non-mutating preview (`revert -a -n`) of the open-but-unchanged files.
 func _revert_unchanged_preview() -> Array:
-	return _parse_ztag(await _p4_exec(["-ztag", "revert", "-a", "-n", _project_scope()]))
+	return _parse_ztag(await _p4_exec(REVERT_UNCHANGED_PREVIEW + [_project_scope()]))
+
+
+## A preview that failed found nothing, which isn't the same as there being
+## nothing to do.
+static func _check_failed_text(result: Dictionary) -> String:
+	var why := _first_line(result)
+	return "Can't check the project for changes." \
+			+ (" See the P4Godot log for details." if why.is_empty() else "\n\n" + why)
 
 
 func _on_reconcile_pressed() -> void:
@@ -1379,8 +1362,10 @@ func _reconcile_flow() -> void:
 	if found.names.is_empty():
 		if int(refused.count) > 0:
 			await _show_alert(_refusal_alert_text(refused))
+		elif int(result.exit_code) != 0:
+			await _show_alert(_check_failed_text(result))
 		else:
-			await _show_alert("Nothing to tell Perforce about - every file in this project already matches what Perforce has.")
+			await _show_alert("Nothing to reconcile. All changes in this project are already in a changelist.")
 		return
 	if not await _confirm_reconcile(found, refused, "Reconcile", "Cancel"):
 		_log("Reconcile cancelled.")
@@ -1429,10 +1414,10 @@ func _confirm_reconcile(found: Dictionary, refused: Dictionary, ok_text: String,
 		cancel_text: String) -> bool:
 	var note := ""
 	if int(found.deletes) > 0:
-		note += ("\n\nCAREFUL: %d of these are missing from your project folder, so " +
-				"Perforce will be told to delete them for the whole team the next time " +
-				"you submit. If you expected them to still be there, stop here - you " +
-				"may simply not have downloaded everything yet.") % found.deletes
+		note += ("\n\n%s missing from your project folder will be marked for delete, and " +
+				"deleted from the server for everyone when you submit. If you didn't delete " +
+				"files yourself, cancel and check why they're missing.") \
+				% _count(int(found.deletes), "file")
 	var cache_files: int = _count_godot_cache_paths(found.names)
 	if cache_files > 0:
 		# .godot/ is Godot's per-machine cache and editor state, and P4Godot
@@ -1440,19 +1425,17 @@ func _confirm_reconcile(found: Dictionary, refused: Dictionary, ok_text: String,
 		# Submitting it hands your connection settings to your teammates and
 		# starts a stream of conflicts on files that are rebuilt locally
 		# anyway.
-		note += ("\n\n%d of these are inside `.godot/`. That folder is Godot's own " +
-				"scratch space: every machine rebuilds it, and it holds your personal " +
-				"editor settings, so it shouldn't go to the server. Add a line reading " +
-				"`.godot/` to the .p4ignore file in this project, then press " +
-				"\"Reconcile...\" again.") % cache_files
+		note += ("\n\n%s in .godot/ shouldn't be submitted. Godot rebuilds that folder on " +
+				"every computer, and it holds your personal editor and connection settings. " +
+				"To leave it out, cancel, add the line \".godot/\" to this project's .p4ignore " +
+				"file, then reconcile again.") % _count(cache_files, "file")
 	if int(refused.count) > 0:
-		note += "\n\nPerforce won't open %d other file(s):\n\n%s" \
-				% [refused.count, _file_listing(refused.lines)]
+		note += "\n\nCan't reconcile %s:\n\n%s" \
+				% [_count(int(refused.count), "other file"), _file_listing(refused.lines)]
 	return await _show_confirm_dialog(
-			("Perforce doesn't know about %d file(s) yet:\n%d new, %d changed, %d " +
-			"missing.\n\n%s\n\nTell Perforce about them? This only records what you " +
-			"already did - none of your files are changed, moved or deleted.%s")
-			% [found.names.size(), found.adds, found.edits, found.deletes,
+			("Reconcile %s?\n%d new, %d changed, %d missing.\n\n%s\n\nThese changes will be " +
+			"added to your changelist. The files on your computer aren't changed.%s")
+			% [_count(found.names.size(), "file"), found.adds, found.edits, found.deletes,
 			_file_listing(found.names), note],
 			ok_text, cancel_text)
 
@@ -1617,26 +1600,22 @@ func _check_godot_cache_ignored(forced: bool = false) -> String:
 			break
 	if name.is_absolute_path() or name.contains("/") or name.contains("\\"):
 		# One shared file somewhere else on this computer; not ours to edit.
-		await _show_alert(("Perforce isn't set to skip Godot's `.godot` folder in this project. " +
-				"That folder is Godot's own scratch space - every computer rebuilds it - and " +
-				"it shouldn't go to the server.\n\nThis computer reads its ignore rules from " +
-				"'%s'. Add a line reading `.godot/` to that file.") % name)
+		await _show_alert(("The .godot folder isn't ignored in this project. Godot rebuilds it " +
+				"on every computer, so it shouldn't be submitted.\n\nAdd the line \".godot/\" to " +
+				"%s, the ignore file this computer uses.") % name)
 		return "failed"
 	var res := "res://" + name
 	var global_path := ProjectSettings.globalize_path(res)
-	var question := ("Perforce isn't set to skip Godot's `.godot` folder in this project.\n\n" +
-			"That folder is Godot's own scratch space: every computer rebuilds it, and it " +
-			"holds your personal editor settings. Without a rule, Reconcile offers its " +
-			"thousands of files for the server.\n\nAdd the line `.godot/` to '%s' now? " +
-			"Submit that file afterwards so your team gets the rule too.") % name
+	var question := ("Add \".godot/\" to %s?\n\nGodot rebuilds the .godot folder on every " +
+			"computer, and it holds your personal editor settings, so it shouldn't be " +
+			"submitted. Submit %s afterwards so your team gets the rule.") % [name, name]
 	if not ".p4ignore" in names and FileAccess.file_exists(ProjectSettings.globalize_path("res://.p4ignore")):
-		question += ("\n\nThis project has a .p4ignore file, but this computer is set to read " +
-				"ignore rules from '%s' instead (the P4IGNORE setting), so the rules in " +
-				".p4ignore aren't applied here.") % name
-	if not await _show_confirm_dialog(question, "Add the Rule", "Not Now"):
+		question += ("\n\nThe rules in this project's .p4ignore aren't applied here, because " +
+				"P4IGNORE is set to %s on this computer.") % name
+	if not await _show_confirm_dialog(question, "Add Rule", "Don't Add"):
 		if not forced:
 			settings.set_project_metadata(SETTINGS_SECTION, "godot_cache_ignore_declined", true)
-		_log("Left `.godot/` without an ignore rule. Add `.godot/` to '%s' to keep it off the server." % name)
+		_log("The .godot folder isn't ignored. To keep it off the server, add \".godot/\" to %s." % name)
 		return "declined"
 	var existing := ""
 	var existed := FileAccess.file_exists(global_path)
@@ -1645,14 +1624,14 @@ func _check_godot_cache_ignored(forced: bool = false) -> String:
 		if await _needs_checkout(global_path):
 			var checkout: Dictionary = await _do_checkout(res)
 			if not checkout.ok:
-				await _show_alert(("Godot couldn't check out '%s' to add the rule:\n\n%s\n\n" +
-						"Add a line reading `.godot/` to it yourself.") % [name, checkout.reason])
+				await _show_alert(("Couldn't check out %s to add the ignore rule:\n\n%s\n\n" +
+						"Add the line \".godot/\" to the file yourself.") % [name, checkout.reason])
 				return "failed"
 	if not existing.is_empty() and not existing.ends_with("\n"):
 		existing += "\n"
 	var out := FileAccess.open(global_path, FileAccess.WRITE)
 	if out == null:
-		await _show_alert(("Godot couldn't write '%s'. Add a line reading `.godot/` to it " +
+		await _show_alert(("Couldn't write to %s. Add the line \".godot/\" to the file " +
 				"yourself.") % name)
 		return "failed"
 	out.store_string(existing + ("" if existed else "# Godot's per-computer cache and editor state\n") + ".godot/\n")
@@ -1661,11 +1640,30 @@ func _check_godot_cache_ignored(forced: bool = false) -> String:
 		await _add_path(res, false)
 	_request_refresh()
 	if not await _p4_path_ignored(probe):
-		await _show_alert(("Godot added `.godot/` to '%s', but Perforce still doesn't skip that " +
-				"folder. Press \"Log\" in the P4G panel to see what it said.") % name)
+		await _show_alert(("Added \".godot/\" to %s, but the folder still isn't ignored. Check " +
+				"that file for a rule that overrides it.") % name)
 		return "failed"
-	_log("Added `.godot/` to '%s'. Submit that file so your team gets the rule." % name)
+	_log("Added \".godot/\" to %s. Submit that file so your team gets the rule." % name)
 	return "added"
+
+
+## Whether project.godot is read-only until checked out, so that Godot's own
+## saves of it fail. Answered by the watch layer, which knows the workspace.
+func _project_godot_wants_writable() -> bool:
+	return false
+
+
+## Check project.godot out with the always-writable filetype. `p4 edit` leaves
+## a file that is already open alone, filetype included; `reopen` sets it.
+func _make_project_godot_writable() -> bool:
+	var local := ProjectSettings.globalize_path("res://project.godot")
+	await _p4_exec_logged(["edit", local])
+	if int((await _p4_exec_logged(["reopen", "-t", "+w", local])).exit_code) == 0:
+		_log("Checked out project.godot and made it always writable (filetype +w). Submit it " +
+				"to apply this for your team.")
+		return true
+	await _show_alert("Couldn't change the filetype of project.godot. See the P4Godot log for details.")
+	return false
 
 
 func _check_plugin_tracked() -> void:
@@ -1686,43 +1684,43 @@ func _check_plugin_tracked() -> void:
 	if await _is_in_depot(plugin_dir.path_join("plugin.cfg")):
 		return
 
-	var consequence := ("Godot keeps the list of enabled plugins in project.godot, and that " +
-			"file IS in Perforce. Teammates who don't have P4Godot's own files get " +
-			"\"Addon failed to load\" and Godot switches it off for them - which can then " +
-			"be sent back to the server, switching it off for everyone.")
+	var consequence := ("project.godot turns on P4Godot. Teammates without the plugin's files " +
+			"get an error, and Godot turns it off for them.")
 
 	if await _p4_path_ignored(plugin_dir):
 		settings.set_project_metadata(SETTINGS_SECTION, "plugin_add_declined", true)
-		await _show_alert(("'%s' isn't in Perforce, and your project's .p4ignore file tells " +
-				"Perforce to skip it, so Reconcile can't add it.\n\n%s\n\nEither edit " +
-				".p4ignore so it no longer covers this folder and press \"Reconcile...\" " +
-				"again, or ask everyone on the team to install P4Godot themselves.")
-				% [plugin_res, consequence])
+		await _show_alert(("Can't add %s to Perforce because your ignore rules exclude it.\n\n" +
+				"%s\n\nChange the ignore rule and use Reconcile... in the P4Godot panel, or " +
+				"have each teammate install P4Godot.") % [plugin_res, consequence])
 		return
 
-	var proceed: bool = await _show_confirm_dialog(
-			("P4Godot itself isn't in Perforce.\n\n%s\n\nAdd '%s' to Perforce now?")
-					% [consequence, plugin_res],
-			"Add to Perforce", "Not Now")
+	# One question for both: the plugin's files, and project.godot's filetype.
+	var make_writable := await _project_godot_wants_writable()
+	var question := "Add P4Godot to Perforce?\n\n%s\n\nThis marks %s for add" \
+			% [consequence, plugin_res]
+	if make_writable:
+		question += (", and checks out project.godot and makes it always writable (filetype " +
+				"+w), because Godot saves it at every start")
+	question += ". Submit to share the changes with your team."
+	var proceed: bool = await _show_confirm_dialog(question, "Add to Perforce", "Don't Add")
 	if not proceed:
 		settings.set_project_metadata(SETTINGS_SECTION, "plugin_add_declined", true)
-		_log("Left P4Godot out of Perforce; the dock's Reconcile can add it later.")
+		_log("P4Godot's files weren't added to Perforce. Use Reconcile... to add them later.")
 		return
 
 	var result: Dictionary = await _p4_exec_logged(["reconcile", _as_recursive(plugin_dir)])
 	var refused := _refusals(result)
+	if make_writable:
+		await _make_project_godot_writable()
 	_request_refresh()
 	if int(refused.count) > 0:
 		await _show_alert(_refusal_alert_text(refused))
 		return
 	if not await _is_in_depot(plugin_dir.path_join("plugin.cfg")):
-		await _show_alert(("Perforce wouldn't add '%s'.\n\nPress \"Log\" in the P4G panel " +
-				"to see exactly what it said. If the reason isn't obvious, ask whoever " +
-				"runs your Perforce server.") % plugin_res)
+		await _show_alert("Couldn't mark %s for add. See the P4Godot log for details." % plugin_res)
 		return
-	await _show_alert(("P4Godot is now lined up to be added to Perforce. Send it to the " +
-			"server with Submit, together with project.godot, so your team gets the " +
-			"plugin the next time they download the project."))
+	await _show_alert("Marked P4Godot's files for add. Submit them together with project.godot " +
+			"so your team gets the plugin.")
 
 
 ## Open exactly the files that were listed, naming each one on the command
@@ -1746,7 +1744,7 @@ func _reconcile_paths(locals: Array, names: Array) -> Dictionary:
 	_request_refresh()
 	if int(refused.count) == 0:
 		return refused
-	_log("Perforce refused %d of the %d file(s)." % [refused.count, names.size()])
+	_log("Couldn't reconcile %d of %s." % [refused.count, _count(names.size(), "file")])
 	await _show_alert(_refusal_alert_text(refused))
 	return refused
 
@@ -1759,9 +1757,13 @@ func _revert_unchanged_flow() -> void:
 	if not await _ensure_identity():
 		await _show_alert(NOT_CONNECTED_MESSAGE)
 		return
-	var preview := await _revert_unchanged_preview()
+	var result: Dictionary = await _p4_exec(REVERT_UNCHANGED_PREVIEW + [_project_scope()])
+	var preview := _parse_ztag(result)
+	if preview.is_empty() and int(result.exit_code) != 0:
+		await _show_alert(_check_failed_text(result))
+		return
 	if preview.is_empty():
-		await _show_alert("Nothing to give back - every file you have checked out in this project has real changes in it.")
+		await _show_alert("No unchanged files to revert in this project.")
 		return
 
 	# A file "unchanged" on disk can still have UNSAVED edits held only in an open
@@ -1784,22 +1786,20 @@ func _revert_unchanged_flow() -> void:
 			revert_names.append(res if not res.is_empty() else local)
 
 	if to_revert.is_empty():
-		await _show_alert(("All %d of the files you have checked out are unchanged, but every " +
-				"one is also open in a Godot tab, so nothing was given back - they may still " +
-				"hold edits you haven't saved:\n\n%s\n\nClose a file's tab first, or " +
-				"right-click it in the P4G panel and revert it there, if you really mean to " +
-				"give up the checkout.")
-				% [skipped.size(), _file_listing(skipped)])
+		await _show_alert(("Nothing was reverted. Skipped %s open in the editor, in case of " +
+				"unsaved changes:\n\n%s\n\nClose the tab and try again, or revert the file " +
+				"from the P4Godot panel.")
+				% [_count(skipped.size(), "unchanged file"), _file_listing(skipped)])
 		return
 
 	var note := ""
 	if not skipped.is_empty():
-		note = ("\n\nSkipped (open in the editor, protecting unsaved changes):\n%s"
+		note = ("\n\nSkipped files that are open in the editor, in case of unsaved changes:\n%s"
 				% _file_listing(skipped))
 	var proceed: bool = await _show_confirm_dialog(
-			("%d open file(s) have no actual changes:\n\n%s\n\nRevert them? This closes them in " +
-			"Perforce (they leave your changelist); your on-disk files are untouched.%s")
-			% [to_revert.size(), _file_listing(revert_names), note],
+			("Revert %s with no changes?\n\n%s\n\nThis removes them from your changelist. " +
+			"Their contents stay the same.%s")
+			% [_count(to_revert.size(), "file"), _file_listing(revert_names), note],
 			"Revert Unchanged", "Cancel")
 	if not proceed:
 		_log("Revert Unchanged cancelled.")
@@ -1885,18 +1885,18 @@ func _reload_path(res_path: String) -> bool:
 	var ext := res_path.get_extension().to_lower()
 	if ext == "tscn" or ext == "scn":
 		if res_path in EditorInterface.get_open_scenes():
-			_log("Reloading scene '%s'..." % res_path)
+			_log("Reloading %s from disk..." % res_path)
 			EditorInterface.reload_scene_from_path(res_path)
 			ok = true
 		else:
 			# No tab to reload, but the cached PackedScene can still hold the
 			# old contents, and opening the scene later would serve that.
-			_log("'%s' isn't open in a tab - re-reading it from disk." % res_path)
+			_log("Reloading %s from disk..." % res_path)
 			ok = ResourceLoader.load(res_path, "", ResourceLoader.CACHE_MODE_IGNORE) != null
 	elif ext == "gd" or ext == "cs":
 		ok = await _reload_script(res_path)
 	else:
-		_log("Reloading resource '%s' from disk..." % res_path)
+		_log("Reloading %s from disk..." % res_path)
 		var reloaded := ResourceLoader.load(res_path, "", ResourceLoader.CACHE_MODE_REPLACE)
 		if reloaded:
 			EditorInterface.edit_resource(reloaded)
@@ -1948,13 +1948,13 @@ func _reload_script(res_path: String) -> bool:
 
 	var fresh := ResourceLoader.load(res_path, "", ResourceLoader.CACHE_MODE_IGNORE) as Script
 	if fresh == null:
-		_log("Couldn't re-read '%s' from disk - the editor may still show the old contents." % res_path)
+		_log("Couldn't reload %s from disk. The editor may still show the old contents." % res_path)
 		return false
 	if not was_open:
-		_log("Re-read '%s' from disk." % res_path)
+		_log("Reloaded %s from disk." % res_path)
 		return true
 
-	_log("Reloading script '%s' from disk..." % res_path)
+	_log("Reloading %s from disk..." % res_path)
 	script_editor.close_file(res_path)
 	EditorInterface.edit_script(fresh)
 	await _settle_frames(2)
@@ -2010,15 +2010,13 @@ func _add_path(res_path: String, report: bool = true) -> String:
 		# p4 prints "opened for add" and then refuses, so say which rule did it.
 		var why: Dictionary = await _p4_exec(["ignores", "-i", "-v", global_path])
 		var rule := _ignore_rule_in("" if why.output.is_empty() else String(why.output[0]))
-		await _show_alert(("Perforce didn't add '%s': your ignore rules say to leave it out.%s\n\n" +
-				"Nothing was changed. If this file does belong on the server, change that " +
-				"rule first, then mark the file for add again.") % [res_path,
-				"" if rule.is_empty() else "\n\nThe rule: %s" % rule])
+		await _show_alert(("Can't add %s because your ignore rules exclude it.%s\n\n" +
+				"To add it, change the rule, then use Mark for Add again.") % [res_path,
+				"" if rule.is_empty() else "\n\nRule: %s" % rule])
 	elif outcome == "tracked":
-		await _show_alert("'%s' is already in Perforce, so there's nothing to add." % res_path)
+		await _show_alert("%s is already in Perforce." % res_path)
 	elif outcome == "failed":
-		await _show_alert(("Perforce didn't add '%s'. Press \"Log\" in the P4G panel to see " +
-				"what it said.") % res_path)
+		await _show_alert("Couldn't mark %s for add. See the P4Godot log for details." % res_path)
 	return outcome
 # ---------------------------------------------------------------------------
 # FileSystem dock operations: delete / move / rename
@@ -2070,14 +2068,13 @@ func _handle_fs_delete(res_path: String, is_folder: bool) -> void:
 		var scope := _as_recursive(ProjectSettings.globalize_path(res_path))
 		var count := _count_tracked(_parse_ztag(await _p4_exec(["-ztag", "fstat", scope])))
 		if count == 0:
-			_log("Deleted folder '%s' - no Perforce-tracked files under it." % res_path)
+			_log("Deleted folder %s. None of its files are in Perforce." % res_path)
 			return
 		if not await _confirm_fs_action(
-				("You deleted the folder '%s', which held %d file(s) that are in " +
-				"Perforce.\n\nTell Perforce to delete them too, so the deletion reaches " +
-				"your team when you submit?")
-				% [res_path, count], "Delete in Perforce", "Not Yet"):
-			_log("Left the deleted folder '%s' tracked in Perforce - run Reconcile to record it." % res_path)
+				("Mark %s in %s for delete?\n\nYou deleted this folder. Submitting also " +
+				"deletes its files from the server.")
+				% [_count(count, "file"), res_path], "Mark for Delete", "Not Now"):
+			_log("The files in deleted folder %s weren't marked for delete. Use Reconcile... to do it later." % res_path)
 			return
 		# `reconcile -d` skips files opened for add or move/add (measured), and
 		# those then fail the submit: their content is gone. Settle them first.
@@ -2096,12 +2093,12 @@ func _handle_fs_delete(res_path: String, is_folder: bool) -> void:
 	var rec := await _fetch_fstat_record(res_path)
 	var decision := _delete_action_for(rec)
 	if decision == "none":
-		_log("Deleted '%s' - not tracked by Perforce, nothing to record." % res_path)
+		_log("Deleted %s. It isn't in Perforce." % res_path)
 		return
 	if not await _confirm_fs_action(
-			("You deleted '%s'.\n\nTell Perforce to delete it too, so the deletion reaches " +
-			"your team when you submit?") % res_path, "Delete in Perforce", "Not Yet"):
-		_log("Left '%s' tracked in Perforce - run Reconcile to record the deletion." % res_path)
+			("Mark %s for delete?\n\nYou deleted this file. Submitting also deletes it from " +
+			"the server.") % res_path, "Mark for Delete", "Not Now"):
+		_log("Deleted file %s wasn't marked for delete. Use Reconcile... to do it later." % res_path)
 		return
 	await _p4_open_for_delete(res_path, decision, rec)
 	_forget_path(res_path)
@@ -2134,7 +2131,7 @@ func _handle_fs_move(old_res: String, new_res: String, is_folder: bool) -> void:
 	else:
 		tracked = _delete_action_for(await _fetch_fstat_record(old_res)) != "none"
 	if not tracked:
-		_log("Moved '%s' -> '%s' - source not tracked by Perforce, nothing to record." % [old_res, new_res])
+		_log("Moved %s to %s. It isn't in Perforce, so the move wasn't recorded." % [old_res, new_res])
 		return
 	if _is_case_only_rename(old_res, new_res, _server_folds_case):
 		# Measured: `p4 move` answers "can't move to an existing file" and
@@ -2142,19 +2139,18 @@ func _handle_fs_move(old_res: String, new_res: String, is_folder: bool) -> void:
 		# It takes two submits, so it can't be done behind the user's back.
 		var via := new_res.get_basename() + "_tmp" \
 				+ ("" if new_res.get_extension().is_empty() else "." + new_res.get_extension())
-		await _show_alert(("You renamed '%s' to '%s'. The two names differ only in capital " +
-				"letters, and this Perforce server treats them as the same name, so it can't " +
-				"record the rename. For your team the file keeps its old name.\n\nThat matters: " +
-				"Godot now uses the new name, and on macOS, on Linux and in an exported game the " +
-				"old name no longer matches it.\n\nTo rename it for everyone, do it in two " +
-				"steps: rename it to something else (for example '%s') and submit, then rename " +
-				"that to '%s' and submit again.") % [old_res, new_res, via.get_file(), new_res.get_file()])
+		await _show_alert(("Can't record the rename of %s to %s. The names differ only in " +
+				"capital letters, and this Perforce server treats them as the same name.\n\n" +
+				"Your team keeps the old name, which can cause missing-file errors on other " +
+				"computers and in exported games. To rename it for everyone, rename it to " +
+				"something else (such as %s) and submit, then rename that to %s and submit " +
+				"again.") % [old_res, new_res, via.get_file(), new_res.get_file()])
 		return
 	if not await _confirm_fs_action(
-			("You moved '%s'\n     -> '%s'.\n\nRecord this as a Perforce move? Your team then " +
-			"gets the move, and the file keeps its history under the new name.")
-			% [old_res, new_res], "Record Move", "Skip"):
-		_log("Move of '%s' not recorded in Perforce - run Reconcile if you want it tracked." % old_res)
+			("Record this move in Perforce?\n\n%s\n-> %s\n\nYour team gets the move when you " +
+			"submit, and file history is kept.")
+			% [old_res, new_res], "Record Move", "Not Now"):
+		_log("The move of %s wasn't recorded in Perforce. Use Reconcile... to add it to a changelist later." % old_res)
 		return
 	var result := await _p4_record_move(old_res, new_res, is_folder)
 	var stuck: Array = result.not_moved
@@ -2164,19 +2160,19 @@ func _handle_fs_move(old_res: String, new_res: String, is_folder: bool) -> void:
 			_checked_out_this_session[new_res] = true
 	_request_refresh()
 	if int(result.moved) == 0 or not stuck.is_empty():
-		var text := ("Perforce didn't record the move of '%s'." % old_res) if int(result.moved) == 0 \
-				else ("Perforce recorded the move of %d file(s), but not of these:\n\n%s" \
-				% [int(result.moved), _file_listing(stuck, 10)])
-		text += ("\n\nOn your disk the move is done. For your team %s at the old place, so " +
-				"the project they get won't match yours. Moving %s back in Godot puts things " +
-				"right.") % ["the file stays" if is_folder == false and stuck.size() <= 1 else "those files stay",
-				"it" if is_folder == false and stuck.size() <= 1 else "them"]
+		var single: bool = not is_folder and stuck.size() <= 1
+		var text := ("Couldn't record the move of %s in Perforce." % old_res) if int(result.moved) == 0 \
+				else ("Recorded the move of %s in Perforce, but not of these:\n\n%s" \
+				% [_count(int(result.moved), "file"), _file_listing(stuck, 10)])
+		text += ("\n\nOn your computer the move is done, but on the server %s still in the old " +
+				"location. To match the server, move %s back in Godot.") \
+				% ["the file is" if single else "the files are", "it" if single else "them"]
 		var reasons: Array = result.reasons
 		if not reasons.is_empty():
-			text += "\n\nPerforce said:\n\n%s" % _file_listing(reasons, 6)
+			text += "\n\nPerforce error:\n\n%s" % _file_listing(reasons, 6)
 			if "\n".join(reasons).contains("exclusive"):
-				text += ("\n\nA teammate has the file checked out with an exclusive lock, so " +
-						"nobody else can change or move it until they submit or revert.")
+				text += ("\n\nSomeone else has the file checked out with an exclusive lock. It " +
+						"can't be moved until they submit or revert it.")
 		await _show_alert(text)
 
 

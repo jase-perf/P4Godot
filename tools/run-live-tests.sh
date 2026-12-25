@@ -20,7 +20,7 @@ ALL="probe history-gate decline-reprompt script-revert import-dock
 get-latest-scene get-latest-script get-latest-modified get-latest-checked-out
 get-latest-keep-mine get-latest-unsaved get-latest-unsaved-checked-out ignore-check-live file-actions-live moves-live password-expired-live create-changelist submit-roundtrip
 special-names history-live shelves-live submit-behind-live resolve-live submit-verdict-live submit-cancel submit-slow-trigger-live
-watch-live allwrite-live allwrite-offer-live diff-limits-live plugin-prompt get-latest-cancel ssl-fingerprint-live"
+watch-live allwrite-live allwrite-offer-live diff-limits-live plugin-prompt first-enable-live get-latest-cancel ssl-fingerprint-live"
 TESTS="${*:-$ALL}"
 
 if ! "$GODOT" --version >/dev/null 2>&1; then
@@ -183,6 +183,11 @@ stage_ssl_change() {
 	echo "$sslport"
 }
 
+# Edit a file with one perl substitution: `sed -i` is spelled differently on
+# GNU and BSD (macOS).
+edit_in_place() {
+	perl -pi -e "$1" "$2"
+}
 # The second user, for staging a teammate's work.
 mate() { p4 -p "$P4PORT" -u mate -c mate-ws "$@"; }
 
@@ -260,7 +265,7 @@ for t in $TESTS; do
 			# so the two combine without a conflict.
 			(mate sync -q "//mate-ws/..." >/dev/null 2>&1
 				mate edit "$P4TEST_MATE_WS/$file" >/dev/null &&
-				sed -i '1i # a teammate was here' "$P4TEST_MATE_WS/$file" &&
+				edit_in_place 's/^/# a teammate was here\n/ if $. == 1' "$P4TEST_MATE_WS/$file" &&
 				mate submit -d "A teammate's change to $file" "$P4TEST_MATE_WS/$file" >/dev/null) ||
 				{ echo "FAIL: $t (staging)"; failed="$failed $t"; continue; }
 			if [ "$t" = get-latest-keep-mine ]; then
@@ -275,6 +280,27 @@ for t in $TESTS; do
 			(cd "$proj" && p4t delete -k "addons/..." >/dev/null &&
 				p4t submit -d "Take the addon out of Perforce" >/dev/null) ||
 				{ echo "FAIL: $t (staging)"; failed="$failed $t"; continue; } ;;
+		# Somebody adding P4Godot to a project already in Perforce: the addon
+		# is on disk only, off, and project.godot is read-only. A plugin made
+		# here ticks the box, as Project Settings does.
+		first-enable-live)
+			(cd "$proj" && cp project.godot "$work/project.godot.on" &&
+				p4t delete -k "addons/..." >/dev/null &&
+				p4t edit -t text project.godot >/dev/null &&
+				sed 's#addons/p4godot/plugin.cfg#addons/ticker/plugin.cfg#' "$work/project.godot.on" > project.godot &&
+				p4t submit -d "A project without P4Godot" >/dev/null &&
+				chmod a-w project.godot && mkdir -p addons/ticker &&
+				printf '[plugin]\n\nname="ticker"\ndescription=""\nauthor=""\nversion="1"\nscript="ticker.gd"\n' > addons/ticker/plugin.cfg &&
+				cat > addons/ticker/ticker.gd <<'EOF'
+@tool
+extends EditorPlugin
+
+
+func _enter_tree() -> void:
+	await get_tree().create_timer(3.0).timeout
+	EditorInterface.set_plugin_enabled("res://addons/p4godot/plugin.cfg", true)
+EOF
+			) || { echo "FAIL: $t (staging)"; failed="$failed $t"; continue; } ;;
 		ssl-fingerprint-live)
 			sslport="$(stage_ssl_change)" || { echo "FAIL: $t (staging)"; failed="$failed $t"; continue; }
 			arg="$arg=$sslport" ;;
@@ -296,10 +322,10 @@ for t in $TESTS; do
 				grep -q '^const ACCELERATION_SPEED = WALK_SPEED \* 6.0' "$P4TEST_MATE_WS/$f" &&
 				grep -q '^const TERMINAL_VELOCITY = 400' "$P4TEST_MATE_WS/$f" &&
 				mate edit "$P4TEST_MATE_WS/$f" >/dev/null &&
-				sed -i 's/^const ACCELERATION_SPEED = WALK_SPEED \* 6.0/const ACCELERATION_SPEED = WALK_SPEED * 8.0/' "$P4TEST_MATE_WS/$f" &&
+				edit_in_place 's/^const ACCELERATION_SPEED = WALK_SPEED \* 6.0/const ACCELERATION_SPEED = WALK_SPEED * 8.0/' "$P4TEST_MATE_WS/$f" &&
 				mate submit -d "Player: tighter air control" "$P4TEST_MATE_WS/$f" >/dev/null &&
 				mate edit "$P4TEST_MATE_WS/$f" >/dev/null &&
-				sed -i 's/^const TERMINAL_VELOCITY = 400/const TERMINAL_VELOCITY = 360/' "$P4TEST_MATE_WS/$f" &&
+				edit_in_place 's/^const TERMINAL_VELOCITY = 400/const TERMINAL_VELOCITY = 360/' "$P4TEST_MATE_WS/$f" &&
 				mate submit -d "Player: lower fall speed so landings read better" "$P4TEST_MATE_WS/$f" >/dev/null &&
 				cd "$proj" && p4t sync -q ./... >/dev/null) ||
 				{ echo "FAIL: $t (staging)"; failed="$failed $t"; continue; } ;;
@@ -347,6 +373,11 @@ for t in $TESTS; do
 		plugin-prompt)
 			(cd "$proj" && p4t revert "//$P4CLIENT/..." >/dev/null 2>&1; p4t reconcile -a "addons/..." >/dev/null 2>&1 &&
 				p4t submit -d "Put the addon back" >/dev/null 2>&1) ;;
+		first-enable-live)
+			(cd "$proj" && p4t revert -k "//$P4CLIENT/..." >/dev/null 2>&1; rm -rf addons/ticker
+				p4t edit -t text+w project.godot >/dev/null 2>&1 && cp "$work/project.godot.on" project.godot &&
+				p4t reconcile -a "addons/..." >/dev/null 2>&1 &&
+				p4t submit -d "Put P4Godot back" >/dev/null 2>&1) ;;
 		get-latest-cancel)
 			(cd "$proj" && p4t sync -q "big/..." >/dev/null 2>&1 && p4t delete "big/..." >/dev/null 2>&1 &&
 				p4t submit -d "Remove the cancel test's files" >/dev/null 2>&1; rm -rf big) ;;

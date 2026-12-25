@@ -2,7 +2,7 @@
 
 Bug reports and pull requests are welcome. Please
 [open an issue](https://github.com/jase-perf/P4Godot/issues) with the
-**Verbose log** output (the settings menu in the P4G toolbar turns it on) when
+**Verbose log** output (the settings menu in the P4Godot toolbar turns it on) when
 something misbehaves — the log shows every `p4` command and its output, which
 is usually enough to find the cause.
 
@@ -21,7 +21,7 @@ from every later layer with no wiring between them:
 | `p4godot_flows.gd` | Get Latest, resolve, changelist create / edit / move, Submit, syncing one file |
 | `p4godot_history.gd` | The file history window: revisions, diffs between them, Get This Revision, Who Changed This Line |
 | `p4godot_shelves.gd` | Shelving: your changelists' shelve, update, shelve and revert, unshelve and delete, and the Shelves window for everyone's shelves |
-| `p4godot_dock.gd` | The P4G dock, its changelist tree and actions, and the FileSystem dock's tooltips and right-click menu |
+| `p4godot_dock.gd` | The P4Godot dock, its changelist tree and actions, and the FileSystem dock's tooltips and right-click menu |
 | `p4godot_menus.gd` | The P4 submenus on scene tabs, script tabs, the code editor and the scene tree, and the changed-line marks in the code editor |
 | `p4godot_watch.gd` | Watching the whole workspace for changes made by any program (the threaded walk and the verified-mtime cache), the dock's "Changed, not checked out" group, keeping opened files consistent with the disk, and the allwrite switch |
 | `p4godot.gd` | The plugin entry point named in `plugin.cfg`: an overview comment, `_enter_tree` and `_exit_tree` |
@@ -107,6 +107,8 @@ from Perforce into a throwaway folder. Run it (by name, with
 `_run_cli_self_test_if_requested` in `tests/p4godot_test.gd` has the full list.
 `docs/manual-tests.md` covers the checks that need a real editor window,
 because no headless test can see a dialog's layout or a tooltip.
+
+`docs/ui-text.md` has the wording rules for dialogs, buttons, menus and messages.
 
 ## Before sending a change
 

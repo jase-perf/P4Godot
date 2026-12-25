@@ -1,7 +1,7 @@
 @tool
 extends "p4godot_shelves.gd"
 
-## The P4G dock: toolbar, changelist tree, the actions on its rows, and the
+## The P4Godot dock: toolbar, changelist tree, the actions on its rows, and the
 ## FileSystem dock menu and tooltips.
 
 # A light P4 brand accent over Godot's native theme (from the Perforce Force UI
@@ -90,7 +90,7 @@ var _fstat_prefetch_inflight: Dictionary = {}
 
 func _build_dock() -> void:
 	dock = VBoxContainer.new()
-	dock.name = "P4G"
+	dock.name = "P4Godot"
 
 	# Toolbar: one row when everything fits, two when the dock is narrow. Per-
 	# file actions live in the tree's right-click menu (and the FileSystem
@@ -108,25 +108,25 @@ func _build_dock() -> void:
 	_toolbar_actions = HBoxContainer.new()
 	_toolbar_top.add_child(_toolbar_actions)
 	_add_toolbar_button(_toolbar_actions, "Reload", "Refresh",
-			"Refresh: re-query Perforce and rebuild the changelist view.",
+			"Refresh the pending changelists from the server.",
 			_on_refresh_pressed, true)
 	new_changelist_button = _add_toolbar_button(_toolbar_actions, "Add", "New Changelist...",
-			"Create a new empty pending changelist.",
+			"Create an empty pending changelist.",
 			_on_new_changelist_pressed)
 	_toolbar_actions.add_child(VSeparator.new())
 	# First in the row because it is the first step of the day's loop: get
 	# everyone else's work before you start changing things.
 	get_latest_button = _add_toolbar_button(_toolbar_actions, "", "Get Latest...",
-			"Download every file in this project that someone else has submitted (p4 sync).",
+			"Download files in this project that have a newer version on the server (p4 sync).",
 			_on_get_latest_pressed)
 	reconcile_button = _add_toolbar_button(_toolbar_actions, "", "Reconcile...",
-			"Find files changed on disk and open them for add/edit/delete in Perforce.",
+			"Find files edited, added or deleted without being checked out, and add them to a changelist.",
 			_on_reconcile_pressed)
 	revert_unchanged_button = _add_toolbar_button(_toolbar_actions, "", "Revert Unchanged...",
-			"Revert opened files that have no actual changes (p4 revert -a).",
+			"Revert checked-out files that have no changes (p4 revert -a).",
 			_on_revert_unchanged_pressed)
 	shelves_button = _add_toolbar_button(_toolbar_actions, "", "Shelves...",
-			"Browse shelved changelists - yours and your team's - to review them side by side or unshelve them into your workspace.",
+			"View shelved changelists, yours and your team's, and unshelve their files.",
 			_on_shelves_pressed)
 
 	var spacer := Control.new()
@@ -140,7 +140,7 @@ func _build_dock() -> void:
 	# way back to it.
 	_progress_show_button = Button.new()
 	_progress_show_button.text = "Transfer running..."
-	_progress_show_button.tooltip_text = "A submit or download is still running. Click to show its progress and the Cancel button."
+	_progress_show_button.tooltip_text = "Show the progress of the running submit or download, where you can cancel it."
 	_progress_show_button.visible = false
 	_progress_show_button.pressed.connect(_on_progress_show_pressed)
 	_toolbar_right.add_child(_progress_show_button)
@@ -152,7 +152,7 @@ func _build_dock() -> void:
 	_toolbar_right.add_child(VSeparator.new())
 	_build_settings_menu(_toolbar_right)
 	_add_toolbar_button(_toolbar_right, "", "Log",
-			"Show or hide the P4 activity log window.",
+			"Show or hide the P4Godot log window.",
 			_on_toggle_log_pressed)
 
 	_toolbar.resized.connect(_on_toolbar_resized)
@@ -166,27 +166,27 @@ func _build_dock() -> void:
 
 	auto_checkout_checkbox = CheckBox.new()
 	auto_checkout_checkbox.text = "Check out on edit"
-	auto_checkout_checkbox.tooltip_text = "Offer to check out a file the moment it is first modified in the editor."
+	auto_checkout_checkbox.tooltip_text = "Ask to check out a file when you first change it in the editor."
 	auto_checkout_checkbox.button_pressed = true
 	auto_checkout_checkbox.toggled.connect(_on_setting_toggled)
 	settings_row.add_child(auto_checkout_checkbox)
 
 	checkout_on_save_checkbox = CheckBox.new()
 	checkout_on_save_checkbox.text = "Check out on save"
-	checkout_on_save_checkbox.tooltip_text = "Automatically check out edited files right before the editor writes them."
+	checkout_on_save_checkbox.tooltip_text = "Check out changed files before Godot saves them."
 	checkout_on_save_checkbox.button_pressed = true
 	checkout_on_save_checkbox.toggled.connect(_on_setting_toggled)
 	settings_row.add_child(checkout_on_save_checkbox)
 
 	verbose_log_checkbox = CheckBox.new()
 	verbose_log_checkbox.text = "Verbose log"
-	verbose_log_checkbox.tooltip_text = "Log every p4 command and its output, including read-only status probes (fstat/opened/where/changes). When off, only state-changing commands are logged."
+	verbose_log_checkbox.tooltip_text = "Log every p4 command, including read-only queries. When off, only commands that change something are logged."
 	verbose_log_checkbox.toggled.connect(_on_setting_toggled)
 	settings_row.add_child(verbose_log_checkbox)
 
 	auto_open_checkbox = CheckBox.new()
 	auto_open_checkbox.text = "Check out, delete and move without asking"
-	auto_open_checkbox.tooltip_text = "When on, edits, deletes, and moves/renames are opened in Perforce automatically, with no confirmation dialog. When off, deletes and moves prompt first (and edits follow 'Checkout on edit')."
+	auto_open_checkbox.tooltip_text = "Skip the confirmation when you edit, delete, move or rename files in Godot."
 	auto_open_checkbox.toggled.connect(_on_setting_toggled)
 	settings_row.add_child(auto_open_checkbox)
 
@@ -229,8 +229,8 @@ func _build_dock() -> void:
 const SETTINGS_MENU_CONNECTION := 10
 const SETTINGS_MENU_CHECKBOXES := 6
 
-const WATCH_TOOLTIP := "Look for files changed by any program (Photoshop, Blender, a text editor) anywhere in the workspace - when Godot regains focus, and every half minute or so."
-const AUTO_CHECKOUT_DETECTED_TOOLTIP := "Open what the watcher finds in Perforce without asking: edits, new files, deleted files and renames. When off, they are listed in the P4G panel under \"Changed, not checked out\", to open one by one."
+const WATCH_TOOLTIP := "Look for files changed by any program, anywhere in the workspace. Checks when Godot regains focus and at regular intervals."
+const AUTO_CHECKOUT_DETECTED_TOOLTIP := "Check out edited files, and mark new and deleted files for add or delete, without asking. When off, they are listed under \"Changed, not checked out\" in the P4Godot panel."
 
 
 ## The gear menu fronting the setting checkboxes. Checkable popup items
@@ -239,7 +239,7 @@ const AUTO_CHECKOUT_DETECTED_TOOLTIP := "Open what the watcher finds in Perforce
 func _build_settings_menu(parent: Control) -> void:
 	settings_menu = MenuButton.new()
 	settings_menu.flat = true
-	settings_menu.tooltip_text = "P4Godot settings (stored per-project, per-user)."
+	settings_menu.tooltip_text = "Change P4Godot settings for this project."
 	var gear := _theme_icon("Tools")
 	if gear:
 		settings_menu.icon = gear
@@ -261,13 +261,13 @@ func _build_settings_menu(parent: Control) -> void:
 	popup.add_item("Connection Settings...", SETTINGS_MENU_CONNECTION)
 	popup.add_separator("Troubleshooting")
 	popup.add_check_item("Verbose log", 4)
-	for pair in [[0, "Offer to check out a file the moment it is first modified in the editor."],
-			[1, "Check out edited files right before the editor writes them."],
-			[2, "Check out, mark for delete and record moves of files you change in Godot without asking first."],
+	for pair in [[0, "Ask to check out a file when you first change it in the editor."],
+			[1, "Check out changed files before Godot saves them."],
+			[2, "Skip the confirmation when you edit, delete, move or rename files in Godot."],
 			[3, WATCH_TOOLTIP],
 			[5, AUTO_CHECKOUT_DETECTED_TOOLTIP],
-			[4, "Log read-only status queries too, not just commands that change something."],
-			[SETTINGS_MENU_CONNECTION, "Change the Perforce server, user, or workspace this project uses."]]:
+			[4, "Log every p4 command, including read-only queries. When off, only commands that change something are logged."],
+			[SETTINGS_MENU_CONNECTION, "Change the Perforce server, user or workspace for this project."]]:
 		popup.set_item_tooltip(popup.get_item_index(int(pair[0])), String(pair[1]))
 	popup.about_to_popup.connect(_sync_settings_menu)
 	popup.id_pressed.connect(_on_settings_menu_id_pressed)
@@ -324,11 +324,11 @@ func _update_conn_status() -> void:
 	elif _identity_checked:
 		conn_status_button.text = "Not connected"
 		conn_status_button.icon = _theme_icon("StatusError")
-		conn_status_button.tooltip_text = "Perforce is not connected. Click to run connection setup."
+		conn_status_button.tooltip_text = "Not connected to the Perforce server. Click to set up the connection."
 	else:
 		conn_status_button.text = "Connecting..."
 		conn_status_button.icon = null
-		conn_status_button.tooltip_text = "Waiting for the startup p4 info probe."
+		conn_status_button.tooltip_text = "Connecting to the Perforce server."
 
 
 func _on_conn_status_pressed() -> void:
@@ -414,7 +414,7 @@ func _on_clear_log_pressed() -> void:
 func _build_log_window() -> void:
 	log_window = Window.new()
 	_themed_background(log_window)
-	log_window.title = "P4Godot - Log"
+	log_window.title = "P4Godot Log"
 	log_window.size = Vector2i(Vector2(900, 480) * EditorInterface.get_editor_scale())
 	log_window.visible = false
 	# Closing HIDES (never frees) so log_box survives to keep receiving _log().
@@ -427,9 +427,9 @@ func _build_log_window() -> void:
 	var log_tools := HBoxContainer.new()
 	log_root.add_child(log_tools)
 	_add_toolbar_button(log_tools, "ActionCopy", "Copy All",
-			"Copy the whole log, to paste into a bug report or a message to whoever runs your server.",
+			"Copy the whole log to the clipboard.",
 			_on_copy_log_pressed)
-	_add_toolbar_button(log_tools, "", "Clear Log", "Empty the P4 activity log.", _on_clear_log_pressed)
+	_add_toolbar_button(log_tools, "", "Clear Log", "Remove all text from the log.", _on_clear_log_pressed)
 
 	log_box = TextEdit.new()
 	log_box.editable = false
@@ -508,7 +508,7 @@ func _build_empty_state() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
 	var label := Label.new()
-	label.text = "P4Godot isn't connected to Perforce."
+	label.text = "Not connected to the Perforce server."
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(label)
 	var button := Button.new()
@@ -546,8 +546,7 @@ func _rebuild_tree(model: Dictionary) -> void:
 			cl_item.set_tooltip_text(0, "Changelist #%s\n\n%s" % [cl.change, cl.desc])
 		if bold:
 			cl_item.set_custom_font(0, bold)
-		var count: int = cl.files.size()
-		cl_item.set_text(1, "%d file%s" % [count, "" if count == 1 else "s"])
+		cl_item.set_text(1, _count(cl.files.size(), "file"))
 		cl_item.set_custom_color(1, dim)
 		cl_item.set_text_alignment(1, HORIZONTAL_ALIGNMENT_RIGHT)
 		cl_item.set_selectable(1, false)
@@ -567,9 +566,8 @@ func _rebuild_tree(model: Dictionary) -> void:
 				# it; the server refuses the submit until it is.
 				f_item.set_text(0, "%s  (needs resolve)" % _tree_label(String(f.res_path)))
 				f_item.set_custom_color(0, _action_color("delete"))
-				f_item.set_tooltip_text(0, ("%s\n%s\nAnother version of this file - a teammate's, " +
-						"or a shelf you unshelved - is waiting to be combined with yours. Right-click " +
-						"and choose \"Resolve...\" to combine the two versions.") % [f.res_path, f.depot_path])
+				f_item.set_tooltip_text(0, ("%s\n%s\nThis file must be resolved with another " +
+						"version before you can submit it. Right-click and choose Resolve...") % [f.res_path, f.depot_path])
 			f_item.set_text(1, f.action)
 			f_item.set_text_alignment(1, HORIZONTAL_ALIGNMENT_RIGHT)
 			f_item.set_custom_color(1, _action_color(f.action))
@@ -585,14 +583,12 @@ func _rebuild_tree(model: Dictionary) -> void:
 			# of its own, so its files never read as checked out.
 			var shelf_item := tree.create_item(cl_item)
 			shelf_item.set_text(0, "Shelved")
-			shelf_item.set_text(1, "%d file%s" % [shelved.size(), "" if shelved.size() == 1 else "s"])
+			shelf_item.set_text(1, _count(shelved.size(), "file"))
 			shelf_item.set_custom_color(0, dim)
 			shelf_item.set_custom_color(1, dim)
 			shelf_item.set_text_alignment(1, HORIZONTAL_ALIGNMENT_RIGHT)
 			shelf_item.set_selectable(1, false)
-			shelf_item.set_tooltip_text(0, ("Copies of these files are shelved on the server in " +
-					"changelist #%s, for review or to pick up later. Right-click for what you can do " +
-					"with them.") % cl.change)
+			shelf_item.set_tooltip_text(0, "Files shelved on the server in changelist #%s." % cl.change)
 			var shelf_icon := _theme_icon("Load")
 			if shelf_icon:
 				shelf_item.set_icon(0, shelf_icon)
@@ -603,7 +599,7 @@ func _rebuild_tree(model: Dictionary) -> void:
 				var shown := String(s.res_path).trim_prefix("res://") if not String(s.res_path).is_empty() \
 						else String(s.depot_path)
 				s_item.set_text(0, shown)
-				s_item.set_tooltip_text(0, "%s\nshelved in changelist #%s" % [s.depot_path, cl.change])
+				s_item.set_tooltip_text(0, "%s\nShelved in changelist #%s" % [s.depot_path, cl.change])
 				s_item.set_custom_color(0, dim)
 				s_item.set_text(1, s.action)
 				s_item.set_text_alignment(1, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -783,7 +779,7 @@ func _populate_context_menu(meta: Dictionary) -> void:
 		m.add_submenu_node_item("Move to Changelist", move_submenu)
 		m.add_separator()
 		_menu_add(m, "ArrowDown", "Get Latest Version", CTX_SYNC)
-		_menu_add(m, "Reload", "Reload From Disk", CTX_RELOAD)
+		_menu_add(m, "Reload", "Reload From Disk...", CTX_RELOAD)
 		m.add_separator()
 		_menu_add(m, "UndoRedo", "Revert...", CTX_REVERT)
 		m.add_separator()
@@ -797,7 +793,7 @@ func _populate_context_menu(meta: Dictionary) -> void:
 		if fc != 0 or shelved > 0:
 			m.add_separator()
 		if fc != 0:
-			_menu_add(m, "Save", "Update Shelf..." if shelved > 0 else "Shelve Files...", CTX_SHELVE)
+			_menu_add(m, "Save", "Update Shelved Files..." if shelved > 0 else "Shelve Files...", CTX_SHELVE)
 			_menu_add(m, "", "Shelve and Revert...", CTX_SHELVE_REVERT)
 		if shelved > 0:
 			_menu_add(m, "Load", "Unshelve Files...", CTX_UNSHELVE)
@@ -805,7 +801,7 @@ func _populate_context_menu(meta: Dictionary) -> void:
 		# Perforce won't delete a changelist that still has a shelf.
 		if String(meta.get("change", "")) != "default" and fc == 0 and shelved == 0:
 			m.add_separator()
-			_menu_add(m, "Remove", "Delete Changelist", CTX_DELETE_CL)
+			_menu_add(m, "Remove", "Delete Changelist...", CTX_DELETE_CL)
 		m.add_separator()
 	elif kind == "shelf":
 		_menu_add(m, "Load", "Unshelve Files...", CTX_UNSHELVE)
@@ -818,7 +814,7 @@ func _populate_context_menu(meta: Dictionary) -> void:
 		_menu_add(m, "", "Diff vs Workspace", CTX_SHELF_DIFF_WORKSPACE)
 		m.add_separator()
 		_menu_add(m, "Load", "Unshelve This File...", CTX_UNSHELVE)
-		_menu_add(m, "Remove", "Delete From Shelf...", CTX_DELETE_SHELF)
+		_menu_add(m, "Remove", "Delete Shelved File...", CTX_DELETE_SHELF)
 		m.add_separator()
 	_menu_add(m, "Reload", "Refresh", CTX_REFRESH)
 
@@ -902,7 +898,7 @@ func _on_context_menu_id_pressed(id: int) -> void:
 			if meta.has("change"):
 				var shelf := await _read_shelf(String(meta.change))
 				if shelf.get("files", []).is_empty():
-					await _show_alert("Changelist #%s has no shelved files any more." % meta.change)
+					await _show_alert("Changelist #%s no longer has any shelved files." % meta.change)
 					_request_refresh()
 				else:
 					var only: Array = [String(meta.depot_path)] if meta.get("type") == "shelved_file" else []
@@ -1030,23 +1026,21 @@ func _checkout_path(res_path: String) -> void:
 	# end up opened on its own.
 	if not await _needs_checkout(ProjectSettings.globalize_path(res_path)):
 		_remember_no_checkout(res_path, ProjectSettings.globalize_path(res_path))
-		_log("'%s' doesn't need checkout (already opened by you, or not tracked by Perforce)." % res_path)
+		_log("Didn't check out %s: it's already checked out or isn't on the server." % res_path)
 	else:
 		var result: Dictionary = await _do_checkout(res_path)
 		if not result.ok:
-			_show_alert(("Perforce won't let you edit '%s' - %s.\n\nMost often that means a " +
-					"teammate has it. You can keep working, but Godot can't save this file " +
-					"until they're done.") % [res_path, result.reason])
+			_show_alert(("Can't check out %s: %s.\n\nYou can't submit changes " +
+					"to this file until it's checked out.") % [res_path, result.reason])
 			return
 	var import_res := res_path + ".import"
 	if FileAccess.file_exists(ProjectSettings.globalize_path(import_res)) \
 			and await _needs_checkout(ProjectSettings.globalize_path(import_res)):
 		var side: Dictionary = await _do_checkout(import_res)
 		if not side.ok:
-			_show_alert(("Perforce won't let you edit the import-settings file that goes " +
-					"with this asset ('%s') - %s.\n\nYou can still edit the asset itself, " +
-					"but changes to its import settings can't be saved yet.")
-					% [import_res, side.reason])
+			_show_alert(("Can't check out %s: %s.\n\nThis file holds the import settings " +
+					"of %s. You can't submit changes to them until it's checked out.")
+					% [import_res, side.reason, res_path.get_file()])
 
 
 ## The file selected in the changelist tree (a file row), or "" if none. The
@@ -1081,8 +1075,8 @@ func _revert_path(res_path: String) -> void:
 	var rec: Dictionary = looked_recs[0] if not looked_recs.is_empty() else {}
 	if not rec.has("depotFile") and (int(looked.exit_code) != 0 or _server_unreachable()):
 		# No answer is not "this file isn't in Perforce".
-		await _show_alert(("Godot couldn't ask Perforce about '%s', so nothing was reverted. " +
-				"Press \"Log\" in the P4G panel to see what went wrong.") % res_path)
+		await _show_alert(("Can't revert %s: couldn't get its status from the Perforce server. " +
+				"Nothing was changed. See the P4Godot log for details.") % res_path)
 		return
 	var action := String(rec.get("action", ""))
 	if action.is_empty():
@@ -1104,9 +1098,8 @@ func _revert_path(res_path: String) -> void:
 	if action == "move/delete" or action == "move/add":
 		var other := await _other_half_of_move(rec)
 		if other.is_empty():
-			await _show_alert(("'%s' is half of a move, and Godot couldn't find the other " +
-					"half, so it left both alone. Press \"Log\" in the P4G panel to see what " +
-					"Perforce said.") % res_path)
+			await _show_alert(("Can't revert %s: it was moved, and the other file in the " +
+					"move couldn't be found. Nothing was changed. See the P4Godot log for details.") % res_path)
 			return
 		if action == "move/delete":
 			old_res = res_path
@@ -1132,34 +1125,36 @@ func _revert_path(res_path: String) -> void:
 		else:
 			targets.append(ProjectSettings.globalize_path(sidecar))
 		companions.append(sidecar.get_file())
-	var question := ("Throw away your changes to '%s'?\n\nPerforce puts this file back to the " +
-			"version on the server. Everything you changed is lost - what you saved as " +
-			"well as anything unsaved in the editor - and this can't be undone.") % res_path
+	var question := ("Revert %s? Your changes to this file will be lost, including any you " +
+			"haven't saved.") % res_path
+	if action == "delete":
+		question = ("Revert %s? It will no longer be marked for delete, and the last " +
+				"downloaded version will be restored.") % res_path
+	if action == "add":
+		# p4 leaves the file on disk; the reload below drops unsaved edits.
+		question = ("Revert %s? It will no longer be marked for add. The file stays in your " +
+				"workspace, but changes you haven't saved will be lost.") % res_path
 	if not new_res.is_empty():
-		question = ("Undo the move of '%s' to '%s'?\n\nPerforce puts the file back at its " +
-				"old place with the version on the server, and removes it from the new " +
-				"place. Everything you changed in it is lost - what you saved as well as " +
-				"anything unsaved in the editor - and this can't be undone.") % [old_res, new_res]
+		question = ("Revert the move of %s to %s? The file returns to its old location. " +
+				"Your changes to this file will be lost, including any you haven't saved.") % [old_res, new_res]
 	if not companions.is_empty():
-		question += "\n\nThe same goes for %s, which Godot keeps beside it." % " and ".join(companions)
+		question += "\n\nThis also reverts %s." % " and ".join(companions)
 	if not old_res.is_empty() and FileAccess.file_exists(ProjectSettings.globalize_path(old_res)):
 		# Measured: p4 writes the old file back over whatever is there, without
 		# its usual refusal to overwrite a writable file.
-		await _show_alert(("There is a file at '%s' now, where the moved file used to be. " +
-				"Undoing the move would overwrite it, so nothing was changed. Move or delete " +
-				"that file first, then revert again.") % old_res)
+		await _show_alert(("Can't revert the move: it would overwrite another file, now at %s. " +
+				"Nothing was changed. Move or delete that file, then revert again.") % old_res)
 		return
-	var proceed: bool = await _show_confirm_dialog(question,
-			"Undo Move" if not new_res.is_empty() else "Throw Away My Changes", "Cancel")
+	var proceed: bool = await _show_confirm_dialog(question, "Revert", "Cancel")
 	if not proceed:
-		_log("Revert of '%s' cancelled." % res_path)
+		_log("Revert of %s cancelled." % res_path)
 		return
 	var result := await _p4_exec_logged(PackedStringArray(["revert"]) + targets)
 	var text := "" if result.output.is_empty() else String(result.output[0])
 	if not _revert_did_something(text, int(result.exit_code)):
 		_request_refresh()
-		await _show_alert(("Perforce didn't revert '%s'. Nothing was changed. Press \"Log\" in " +
-				"the P4G panel to see what it said.") % res_path)
+		await _show_alert(("Couldn't revert %s. Nothing was changed. " +
+				"See the P4Godot log for details.") % res_path)
 		return
 	_forget_path(res_path)
 	for sidecar: String in _sidecars_of(res_path):
@@ -1181,7 +1176,7 @@ func _revert_path(res_path: String) -> void:
 func _revert_unopened(res_path: String, rec: Dictionary) -> void:
 	var depot := String(rec.get("depotFile", ""))
 	if depot.is_empty() or not String(rec.get("haveRev", "")).is_valid_int():
-		await _show_alert(("'%s' isn't on the Perforce server, so there's no earlier version " +
+		await _show_alert(("Can't revert %s: this workspace has no downloaded version of it " +
 				"to go back to.") % res_path)
 		return
 	var global_path := ProjectSettings.globalize_path(res_path)
@@ -1191,28 +1186,25 @@ func _revert_unopened(res_path: String, rec: Dictionary) -> void:
 		var verdict := _diff_verdict("" if diff.output.is_empty() else String(diff.output[0]),
 				int(diff.exit_code))
 		if verdict == "same":
-			await _show_alert(("'%s' isn't checked out and matches the version you downloaded, " +
-					"so there's nothing to throw away.") % res_path)
+			await _show_alert(("%s isn't checked out and has no changes to revert.") % res_path)
 			return
 		if verdict != "changed":
-			await _show_alert(("'%s' isn't checked out, and Godot couldn't tell whether it " +
-					"differs from the version you downloaded. Press \"Log\" in the P4G panel " +
-					"to see what Perforce said.") % res_path)
+			await _show_alert(("Can't revert %s: couldn't compare it with the last " +
+					"downloaded version. Nothing was changed. See the P4Godot log for details.") % res_path)
 			return
 	var proceed: bool = await _show_confirm_dialog(
-			(("'%s' was deleted from your computer." if missing
-			else "'%s' was changed on your computer without being checked out.") +
-			"\n\nPut back the version you downloaded from the server? " +
-			"Your changes to it are lost, and this can't be undone.") % res_path,
-			"Put It Back", "Cancel")
+			("Revert %s? The file is missing from your workspace. The last downloaded version " +
+			"will be restored, and changes you haven't saved will be lost." if missing
+			else "Revert %s? This file was changed without being checked out. Your changes to " +
+			"this file will be lost, including any you haven't saved.") % res_path,
+			"Revert", "Cancel")
 	if not proceed:
-		_log("Revert of '%s' cancelled." % res_path)
+		_log("Revert of %s cancelled." % res_path)
 		return
 	var result := await _p4_exec_logged(["sync", "-f", depot + "#have"])
 	var text := "" if result.output.is_empty() else String(result.output[0])
 	if int(result.exit_code) != 0 or not (text.contains(" - refreshing ") or text.contains(" - added as ")):
-		await _show_alert(("Perforce didn't put '%s' back. Press \"Log\" in the P4G panel to " +
-				"see what it said.") % res_path)
+		await _show_alert("Couldn't revert %s. See the P4Godot log for details." % res_path)
 		return
 	_forget_path(res_path)
 	EditorInterface.get_resource_filesystem().scan()
@@ -1249,11 +1241,10 @@ func _revert_did_something(text: String, exit_code: int) -> bool:
 ## directly - they either already confirmed or the reload IS the intended effect.
 func _reload_path_confirmed(res_path: String) -> void:
 	var proceed: bool = await _show_confirm_dialog(
-			("Reload '%s' from disk?\n\nThis discards any unsaved changes to this file " +
-			"in the editor.") % res_path,
+			"Reload %s from disk? Your unsaved changes to this file will be lost." % res_path,
 			"Reload", "Cancel")
 	if not proceed:
-		_log("Reload of '%s' cancelled." % res_path)
+		_log("Reload of %s cancelled." % res_path)
 		return
 	await _reload_path(res_path)
 
@@ -1444,9 +1435,9 @@ func _add_summary_text(by_outcome: Dictionary) -> String:
 	var added: Array = by_outcome.get("added", [])
 	var parts: Array = []
 	var notes := {
-		"ignored": "Left out by your ignore rules",
-		"tracked": "Already in Perforce, so there was nothing to add",
-		"failed": "Refused by Perforce (press \"Log\" in the P4G panel to see why)",
+		"ignored": "Skipped by your ignore rules",
+		"tracked": "Already on the server or checked out",
+		"failed": "Couldn't be added, see the P4Godot log for details",
 	}
 	for key: String in ["ignored", "tracked", "failed"]:
 		var names: Array = by_outcome.get(key, [])
@@ -1455,7 +1446,7 @@ func _add_summary_text(by_outcome: Dictionary) -> String:
 		var shown: Array = names.slice(0, 8)
 		var lines := "\n".join(shown.map(func(n: Variant) -> String: return "    " + String(n)))
 		if names.size() > shown.size():
-			lines += "\n    ...and %d more" % (names.size() - shown.size())
+			lines += "\n    ... and %d more" % (names.size() - shown.size())
 		parts.append("%s (%d):\n%s" % [notes[key], names.size(), lines])
 	if parts.is_empty():
 		return ""
@@ -1489,7 +1480,7 @@ func _ctx_diff(paths: PackedStringArray) -> void:
 	if files.is_empty():
 		return
 	if files.size() > 1:
-		_log("Diffing only '%s' (the first of %d selected files)." % [files[0], files.size()])
+		_log("Only %s is compared, the first of %d selected files." % [files[0], files.size()])
 	await _diff_path(files[0])
 
 
@@ -1506,7 +1497,7 @@ func _status_to_log(files: Array) -> void:
 		return
 	for res in files:
 		var rec := await _fetch_fstat_record(res)
-		_log("P4 status: %s" % _fstat_summary_line(res, rec))
+		_log("Perforce status: %s" % _fstat_summary_line(res, rec))
 
 
 # --- Hover tooltip: a non-blocking per-file status cache -------------------
@@ -1530,20 +1521,20 @@ func _decorate_tooltip(res_path: String, base: Control) -> void:
 	var rec: Dictionary = cached.data
 	base.add_child(HSeparator.new())
 	if rec.is_empty() or not rec.has("depotFile"):
-		_add_tooltip_label(base, "P4: not in Perforce", Color(0.6, 0.6, 0.6))
+		_add_tooltip_label(base, "Perforce: not on the server, or status unknown", Color(0.6, 0.6, 0.6))
 		return
 	var have := String(rec.get("haveRev", "?"))
 	var head := String(rec.get("headRev", have))
 	_add_tooltip_label(base, "P4  %s#%s" % [rec.get("depotFile"), have], P4_ACCENT)
 	if head != have:
-		_add_tooltip_label(base, "head is #%s - out of date" % head, _action_color("delete"))
+		_add_tooltip_label(base, "Newer version on the server: #%s" % head, _action_color("delete"))
 	if rec.has("action"):
-		_add_tooltip_label(base, "opened for %s" % rec.get("action"), _action_color(String(rec.get("action"))))
+		_add_tooltip_label(base, _action_text(String(rec.get("action"))), _action_color(String(rec.get("action"))))
 	if rec.has("ourLock"):
-		_add_tooltip_label(base, "locked by you", _action_color("edit"))
+		_add_tooltip_label(base, "Locked by you", _action_color("edit"))
 	var others := _fstat_other_openers(rec)
 	if not others.is_empty():
-		_add_tooltip_label(base, "also open by %s" % ", ".join(others), _action_color("delete"))
+		_add_tooltip_label(base, "Also checked out by %s" % ", ".join(others), _action_color("delete"))
 
 
 func _add_tooltip_label(base: Control, text: String, color: Color) -> void:
@@ -1580,24 +1571,33 @@ func _fstat_other_openers(rec: Dictionary) -> Array:
 	return openers
 
 
+## A file's pending action in words: "Checked out", "Marked for add".
+static func _action_text(action: String) -> String:
+	match action:
+		"edit": return "Checked out"
+		"add": return "Marked for add"
+		"delete": return "Marked for delete"
+	return "Checked out (%s)" % action
+
+
 ## A one-line human summary of an fstat record for res_path (for the log). An
 ## empty record means untracked/unknown.
 func _fstat_summary_line(res_path: String, rec: Dictionary) -> String:
 	if rec.is_empty() or not rec.has("depotFile"):
-		return "%s - not in Perforce (or unknown)" % res_path
+		return "%s - not on the server, or its status couldn't be read" % res_path
 	var parts: Array = []
 	var have := String(rec.get("haveRev", "?"))
 	var head := String(rec.get("headRev", have))
 	parts.append("%s#%s" % [rec.get("depotFile"), have])
 	if head != have:
-		parts.append("(head #%s - out of date)" % head)
+		parts.append("newer version on the server (#%s)" % head)
 	if rec.has("action"):
-		parts.append("opened for %s" % rec.get("action"))
+		parts.append(_action_text(String(rec.get("action"))).to_lower())
 	if rec.has("ourLock"):
 		parts.append("locked by you")
 	var others := _fstat_other_openers(rec)
 	if not others.is_empty():
-		parts.append("also open by %s" % ", ".join(others))
-	return "%s - %s" % [res_path, " ".join(parts)]
+		parts.append("also checked out by %s" % ", ".join(others))
+	return "%s - %s" % [res_path, ", ".join(parts)]
 
 

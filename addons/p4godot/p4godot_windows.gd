@@ -154,15 +154,15 @@ func _transfer_slot_free() -> bool:
 	if not _transfer_running:
 		return true
 	_on_progress_show_pressed()
-	await _show_alert("A submit or download is already running. Wait for it to finish, " +
-			"or cancel it from its progress window, then try again.")
+	await _show_alert("A submit or download is already running. Wait for it to finish " +
+			"or cancel it, then try again.")
 	return false
 
 
 func _on_progress_window_close_requested() -> void:
 	_progress_window.hide()
 	_progress_show_button.visible = _transfer_running
-	_log("Progress window closed - the transfer is still running. \"Transfer running...\" in the P4G toolbar brings the window back.")
+	_log("Closed the progress window. The transfer is still running. To show the window again, press \"Transfer running...\" in the P4Godot panel.")
 
 
 func _on_progress_show_pressed() -> void:
@@ -179,7 +179,7 @@ func _on_progress_cancel_pressed() -> void:
 		return
 	_progress_cancel_button.disabled = true
 	_progress_cancel_button.text = "Cancelling..."
-	_log("Cancel requested - stopping p4.")
+	_log("Cancelling the transfer...")
 	_cancel_streamed()
 
 
@@ -206,9 +206,8 @@ func _progress_refresh() -> void:
 	var quiet_sec := (now - _progress_last_activity_msec) / 1000.0
 	_progress_quiet.visible = quiet_sec >= PROGRESS_QUIET_SEC
 	if _progress_quiet.visible:
-		_progress_quiet.text = ("Nothing has been reported for %s. That isn't a failure: the " +
-				"server may be running a check, or working through one large file. Cancel " +
-				"stops it if you'd rather not wait.") % _duration_text(quiet_sec)
+		_progress_quiet.text = ("No progress for %s. The server may be running a check or " +
+				"processing a large file.") % _duration_text(quiet_sec)
 
 
 ## "37 of 212 files  -  410 MB of 1.9 GB  -  1:23". Pure, so a self-test can
@@ -220,8 +219,7 @@ static func _progress_detail_text(t: P4Progress, elapsed_sec: float) -> String:
 	else:
 		var files := t.expected_files()
 		if files > 0:
-			parts.append("%d of %d file%s" % [mini(t.files_done, files), files,
-					"" if files == 1 else "s"])
+			parts.append("%d of %s" % [mini(t.files_done, files), _count(files, "file")])
 		var bytes := t.expected_bytes()
 		if bytes > 0:
 			parts.append("%s of %s" % [_human_bytes(t.bytes_done()), _human_bytes(bytes)])
@@ -251,13 +249,13 @@ static func _transfer_summary(t: P4Progress) -> String:
 	var bytes := t.expected_bytes()
 	if files <= 0:
 		return ""
-	var text := "%d file%s, %s." % [files, "" if files == 1 else "s", _human_bytes(bytes)]
+	var text := "%s, %s." % [_count(files, "file"), _human_bytes(bytes)]
 	if t.network_mb > 0:
 		text += " About %d MB crossed the network." % t.network_mb
 		var mb := bytes / 1048576.0
 		if mb >= 4.0 and float(t.network_mb) <= mb * 0.6:
-			text += (" That is less than the files' size because Perforce compressed them " +
-					"or sent only the parts that changed%s.") \
+			text += (" Perforce compressed the files or transferred only the parts " +
+					"that changed%s.") \
 					% (" (Delta Transfer)" if t.delta_files > 0 else "")
 	return text
 
@@ -335,7 +333,7 @@ func _build_diff_window() -> void:
 	nav.add_child(nav_spacer)
 	diff_full_file_toggle = CheckButton.new()
 	diff_full_file_toggle.text = "Full file"
-	diff_full_file_toggle.tooltip_text = "Show the whole file. When off, unchanged runs collapse to '... N unchanged lines ...' markers with %d context lines around each change." % DIFF_CONTEXT_KEEP
+	diff_full_file_toggle.tooltip_text = "Show the whole file instead of only the changed parts."
 	diff_full_file_toggle.toggled.connect(_on_diff_full_file_toggled)
 	nav.add_child(diff_full_file_toggle)
 
@@ -448,7 +446,7 @@ func _diff_path(res_path: String) -> void:
 	if not FileAccess.file_exists(local_path):
 		# p4 prints the file's header and no difference for a file that is
 		# gone from disk (deleted, opened for delete, the old half of a move).
-		await _show_alert("'%s' isn't on your computer any more - it was deleted or moved - so there's nothing to compare." % res_path)
+		await _show_alert("Can't compare %s because it isn't in your workspace. It may have been deleted or moved." % res_path)
 		return
 	var local_file := FileAccess.open(local_path, FileAccess.READ)
 	var local_size := -1 if local_file == null else int(local_file.get_length())
@@ -467,52 +465,54 @@ func _diff_path(res_path: String) -> void:
 		text = "" if result.output.is_empty() else String(result.output[0])
 		verdict = _diff_verdict(text, int(result.exit_code))
 	if verdict == "new":
-		await _show_alert("'%s' isn't on the Perforce server yet, so there's no earlier version to compare it with." % res_path)
+		await _show_alert("%s isn't on the Perforce server yet, so there's no earlier version to compare." % res_path)
 		return
 	if verdict == "unknown":
-		await _show_alert("Godot couldn't compare '%s' with the server's version. Press \"Log\" in the P4G panel to see what Perforce said." % res_path)
+		await _show_alert(("Couldn't compare %s with the last downloaded version.\n\n%s"
+				% [res_path, _first_line(result)]).strip_edges())
 		return
 	if verdict == "same":
-		await _show_alert("'%s' is identical to the version you downloaded from the server - there's nothing to compare." % res_path)
+		await _show_alert("%s is identical to the last downloaded version." % res_path)
 		return
 	if text.contains("files differ"):
-		await _show_alert("'%s' is different from the version you downloaded, but it isn't text - it's an image, sound or model - so there's nothing to show side by side." % res_path)
+		await _show_alert("%s has changed, but it isn't text, so the differences can't be shown." % res_path)
 		return
 	# Revision syntax goes on the depot path from the diff header: it comes back
 	# from p4 already escaped (a local path with @/#/% in it can't carry "#have").
 	var depot_path := _diff_depot_path(text, "")
 	if not depot_path.begins_with("//"):
-		await _show_alert("Godot couldn't work out where '%s' lives on the Perforce server, so it can't compare the two. Press \"Log\" in the P4G panel to see what Perforce said." % res_path)
+		await _show_alert("Can't compare %s because its path on the server couldn't be found." % res_path)
 		return
 	# Size and filetype of the downloaded revision, before downloading it again.
 	var have_stat := await _p4_exec(["-ztag", "fstat", "-Ol", depot_path + "#have"])
 	var have_check := _diff_have_check(_parse_ztag(have_stat))
 	match String(have_check.verdict):
 		"binary":
-			await _show_alert("'%s' is stored in Perforce as a binary file, so there's nothing to show side by side." % res_path)
+			await _show_alert("%s is stored in Perforce as a binary file, so the differences can't be shown." % res_path)
 			return
 		"too big":
 			await _show_alert(_diff_too_big_message(res_path, int(have_check.size)))
 			return
 		"unknown":
-			await _show_alert("Godot couldn't look up the server's copy of '%s' to compare against. Press \"Log\" in the P4G panel to see what Perforce said." % res_path)
+			await _show_alert(("Couldn't find the last downloaded version of %s on the server.\n\n%s"
+					% [res_path, _first_line(have_stat)]).strip_edges())
 			return
 	var have := await _p4_exec(["print", "-q", depot_path + "#have"])
 	if have.exit_code != 0:
-		await _show_alert("Godot couldn't download the server's copy of '%s' to compare against. Press \"Log\" in the P4G panel to see what Perforce said." % res_path)
+		await _show_alert("Couldn't download the server's copy of %s to compare. See the P4Godot log for details." % res_path)
 		return
 	var old_text := "" if have.output.is_empty() else String(have.output[0])
 	var f := FileAccess.open(local_path, FileAccess.READ)
 	if f == null:
-		await _show_alert("Godot couldn't read '%s' from your computer, so it can't compare it. Check the file still exists and isn't open in another program." % res_path)
+		await _show_alert("Couldn't read %s. Check that the file exists and isn't open in another program." % res_path)
 		return
 	var new_text := f.get_as_text()
 	f.close()
 	_show_diff(old_text, new_text, text, DIFF_HAVE_LABEL, DIFF_WORKSPACE_LABEL, res_path)
 
 
-const DIFF_HAVE_LABEL := "The version you last downloaded"
-const DIFF_WORKSPACE_LABEL := "Your copy, on disk"
+const DIFF_HAVE_LABEL := "Last downloaded version"
+const DIFF_WORKSPACE_LABEL := "Your version"
 
 
 ## Show two texts side by side, aligned by `unified` (p4's -du output for the
@@ -586,7 +586,7 @@ func _goto_diff_row(row: int, ordinal: int) -> void:
 
 func _update_diff_nav(ordinal: int) -> void:
 	var m := _diff_change_blocks.size()
-	diff_change_label.text = "  %d / %d changes" % [ordinal, m] if m > 0 else "  no changes"
+	diff_change_label.text = "  Change %d of %d" % [ordinal, m] if m > 0 else "  No changes"
 	diff_prev_button.disabled = m == 0
 	diff_next_button.disabled = m == 0
 
@@ -664,8 +664,8 @@ func _revision_diffable(p4_type: String, size: int) -> Dictionary:
 
 
 func _diff_too_big_message(res_path: String, size: int) -> String:
-	return ("'%s' is %s - too large to show side by side here (the limit is %s). " +
-			"Use Diff in P4V for a file this size.") \
+	return ("%s is too large to compare here (%s, limit %s). " +
+			"Use P4V to compare it.") \
 			% [res_path, _human_bytes(size), _human_bytes(DIFF_MAX_BYTES)]
 
 
