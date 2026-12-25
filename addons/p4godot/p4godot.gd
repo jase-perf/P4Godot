@@ -105,6 +105,12 @@ func _enter_tree() -> void:
 	_offer_allwrite_once()
 
 
+## Called when somebody ticks the plugin's box, right after _enter_tree() - not
+## on later editor starts.
+func _enable_plugin() -> void:
+	_unlock_project_godot()
+
+
 func _exit_tree() -> void:
 	_shutting_down = true
 	_unregister_filesystem_hooks()
@@ -137,7 +143,7 @@ func _exit_tree() -> void:
 		# finish on its own, so closing the editor doesn't cut it off.
 		if _streamed_req != null:
 			_streamed_req.detach = true
-			_log("Leaving the running Perforce transfer to finish in the background.")
+			_log("The current transfer will finish in the background.")
 		# Blocks until any p4 command already running finishes - a hung server
 		# can delay plugin unload, but a Thread must be joined before freeing.
 		_p4_thread.wait_to_finish()

@@ -354,7 +354,7 @@ func _detect_p4_identity() -> void:
 		# not on the user's first checkout attempt.
 		_p4_exec(["login", "-s"])
 		return
-	_log("Perforce is not ready (%s) - opening connection setup." % status)
+	_log("Not connected to Perforce (%s). Opening connection setup." % status)
 	_offer_connection_setup()
 
 
@@ -447,7 +447,7 @@ func _resolve_p4_bin() -> String:
 		if _use_p4_at(c):
 			return c
 	if not configured.is_empty():
-		_log("The %s editor setting ('%s') isn't a working p4." % [P4_PATH_SETTING, configured])
+		_log("The %s editor setting doesn't point to a working p4: %s" % [P4_PATH_SETTING, configured])
 	return ""
 
 
@@ -516,7 +516,7 @@ func _offer_connection_setup() -> void:
 	if _setup_active or _shutting_down:
 		return
 	if DisplayServer.get_name() == "headless":
-		_log("Connection setup skipped - headless session has nobody to ask.")
+		_log("Skipped connection setup (headless session).")
 		return
 	_setup_active = true
 	var attempts := 0
@@ -526,7 +526,7 @@ func _offer_connection_setup() -> void:
 		if status == "ok":
 			_p4_available = true
 			_save_connection_overrides()
-			_log("Perforce connected: user %s, client %s, server %s." \
+			_log("Connected to Perforce: user %s, workspace %s, server %s." \
 					% [_p4_user, _p4_client, _p4_port])
 			_request_refresh()
 			_on_workspace_connected()
@@ -539,15 +539,15 @@ func _offer_connection_setup() -> void:
 			var fp_re := RegEx.create_from_string("(?:[0-9A-Fa-f]{2}:){15,}[0-9A-Fa-f]{2}")
 			var fp_match := fp_re.search(_last_probe_text)
 			if not fp_match:
-				await _show_alert("This computer hasn't connected to this Perforce server over " +
-						"SSL before, and P4Godot couldn't read the server's fingerprint (see the P4 " +
-						"Log). Run `p4 trust` in a terminal to check and accept it, then press Refresh.")
+				await _show_alert("Couldn't read the SSL fingerprint of this Perforce server.\n\n" +
+						"Run p4 trust in a terminal to check and accept it, then press Refresh in " +
+						"the P4Godot panel. See the P4Godot log for details.")
 				break
 			var fp := fp_match.get_string()
-			var trust: bool = await _show_confirm_dialog(("This computer hasn't connected to this " +
-					"Perforce server over SSL before.\n\nServer fingerprint:\n%s\n\nTrust it only if it " +
-					"matches the fingerprint your server admin gave you (or the one P4V showed you).")
-					% fp, "Trust This Server", "Cancel")
+			var trust: bool = await _show_confirm_dialog(("Trust this Perforce server? This " +
+					"computer hasn't connected to it over SSL before.\n\nServer fingerprint:\n%s\n\n" +
+					"Trust it only if the fingerprint matches the one from your server admin or P4V.")
+					% fp, "Trust Server", "Cancel")
 			if not trust:
 				break
 			# Install exactly the fingerprint shown, not whatever the next
@@ -561,8 +561,8 @@ func _offer_connection_setup() -> void:
 		if status == "no server":
 			var prefill: String = await _suggest_port()
 			var res: Dictionary = await _show_input_dialog("P4Godot - Connection Setup",
-					"Couldn't reach a Perforce server.\n" +
-					"Enter the server address (host:port, e.g. ssl:p4.example.com:1666):",
+					"Can't connect to the Perforce server.\n\n" +
+					"Server address (for example, ssl:p4.example.com:1666):",
 					prefill, false, "Connect")
 			if not res.ok:
 				break
@@ -583,27 +583,27 @@ func _offer_connection_setup() -> void:
 	_setup_active = false
 	_update_conn_status()
 	if not _p4_available:
-		_log("Perforce is still not configured - press Refresh (the circular-arrow button) in the P4G dock to run setup again.")
+		_log("Not connected to the Perforce server. To run connection setup again, press Refresh in the P4Godot panel.")
 
 
-const P4_BY_HAND_TEXT := "To install p4 yourself, get it from perforce.com/downloads, then " + \
-		"press Refresh (the circular-arrow button) in the P4G panel."
+const P4_BY_HAND_TEXT := "To install p4 yourself, download it from perforce.com/downloads, " + \
+		"then press Refresh in the P4Godot panel."
 
 
 ## There is no p4 on this computer: offer to download it, or to use one the
 ## user points at. Returns true once _p4_bin works, so setup can go on.
 func _offer_p4_install() -> bool:
 	if P4Installer.this_platform().is_empty():
-		await _show_alert("P4Godot needs p4, Perforce's command-line program, and couldn't " +
-				"find it on this computer.\n\n" + P4_BY_HAND_TEXT)
+		await _show_alert("The Perforce command-line tool (p4) isn't installed.\n\n" +
+				P4_BY_HAND_TEXT)
 		return false
 	while not _shutting_down:
-		var answer: String = await _show_choice_dialog(("P4Godot needs p4, a small program from " +
-				"Perforce, and couldn't find it on this computer.\n\n" +
-				"Install p4 downloads it from perforce.com (about 12 MB) to:\n%s\n\n" +
-				"Only P4Godot will use this copy; typing p4 in a terminal won't find it. " +
-				"Perforce's license terms apply: perforce.com/legal") % _own_p4_path,
-				"Install p4", "I Have It Already...", "Not Now")
+		var answer: String = await _show_choice_dialog(("The Perforce command-line tool (p4) isn't " +
+				"installed. Download it from perforce.com (about 12 MB)?\n\n" +
+				"Install folder:\n%s\n\n" +
+				"This copy is only for P4Godot. License terms: perforce.com/legal")
+				% _own_p4_path.get_base_dir(),
+				"Install", "Locate p4...", "Not Now")
 		if answer == "cancel":
 			return false
 		if answer == "extra":
@@ -626,8 +626,8 @@ func _offer_p4_install() -> bool:
 				_p4_bin = _own_p4_path
 				return true
 			DirAccess.remove_absolute(_own_p4_path)
-			error = "p4 was downloaded, but it doesn't run on this computer."
-		await _show_alert("Couldn't install p4. %s\n\n%s" % [error, P4_BY_HAND_TEXT])
+			error = "The downloaded p4 doesn't run on this computer."
+		await _show_alert("Couldn't install p4.\n\n%s\n\n%s" % [error, P4_BY_HAND_TEXT])
 		return false
 	return false
 
@@ -650,7 +650,7 @@ func _install_p4() -> String:
 	dialog.title = "Installing p4"
 	dialog.set_ok_button_text("Cancel")
 	var box := VBoxContainer.new()
-	box.add_child(_message_label("Downloading p4 from Perforce..."))
+	box.add_child(_message_label("Downloading p4 from perforce.com..."))
 	var bar := ProgressBar.new()
 	bar.indeterminate = true
 	box.add_child(bar)
@@ -683,7 +683,7 @@ func _pick_p4_file() -> String:
 	if _selftest_mode:
 		return "" if _selftest_typed.is_empty() else String(_selftest_typed.pop_front())
 	var dialog := EditorFileDialog.new()
-	dialog.title = "P4Godot - Choose p4"
+	dialog.title = "P4Godot - Locate p4"
 	dialog.access = EditorFileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
 	var answer: Array = [] # shared with the lambdas; a String would be copied
@@ -702,24 +702,23 @@ func _pick_p4_file() -> String:
 func _handle_fingerprint_change() -> bool:
 	var change := _fingerprint_change_in(_last_probe_text)
 	if String(change.new).is_empty():
-		await _show_alert("WARNING: this Perforce server's SSL fingerprint has CHANGED since " +
-				"this computer last connected, and P4Godot couldn't read the new one (see " +
-				"the P4 Log).\n\nThat can mean the server's certificate was replaced - or " +
-				"that something is intercepting the connection. Ask your server admin before " +
-				"trusting it (`p4 trust -f` in a terminal).")
+		await _show_alert("The SSL fingerprint of this Perforce server has changed, and " +
+				"P4Godot couldn't read the new one.\n\nThe server's certificate may have been " +
+				"replaced, or someone may be intercepting the connection. Check with your " +
+				"server admin before trusting it with p4 trust -f in a terminal. See the " +
+				"P4Godot log for details.")
 		return false
 	var known := await _p4_exec(["trust", "-l"])
 	var old_fp := _trusted_fingerprint_for("" if known.output.is_empty() \
 			else String(known.output[0]), String(change.address))
-	var trust_new: bool = await _show_confirm_dialog(("WARNING: the SSL fingerprint of the " +
-			"Perforce server at %s has CHANGED since this computer last connected.\n\n" +
-			"Fingerprint you trusted before:\n%s\n\nFingerprint the server shows now:\n%s\n\n" +
-			"That happens when an admin replaces the server's certificate - and when " +
-			"something is intercepting the connection. Trust the new fingerprint only if " +
-			"your server admin confirms the change and the new fingerprint matches the one " +
-			"they gave you, character for character.") \
+	var trust_new: bool = await _show_confirm_dialog(("The SSL fingerprint of the Perforce " +
+			"server at %s has changed. Trust the new one?\n\n" +
+			"Previous fingerprint:\n%s\n\nNew fingerprint:\n%s\n\n" +
+			"The server's certificate may have been replaced, or someone may be intercepting " +
+			"the connection. Trust the server only if your server admin confirms the change " +
+			"and the new fingerprint matches theirs exactly.") \
 			% [change.address, old_fp if not old_fp.is_empty() else "(not found)", change.new],
-			"Trust New Fingerprint", "Cancel")
+			"Trust Server", "Cancel")
 	if not trust_new:
 		return false
 	# -f replaces the old entry; -i installs exactly the fingerprint shown.
@@ -781,12 +780,10 @@ func _pick_client() -> bool:
 			var listed: bool = int(result.exit_code) == 0
 			var res: Dictionary = await _show_input_dialog("P4Godot - Connection Setup", where +
 					("You have no workspaces on this server.\n\n" if listed else
-					"P4Godot couldn't list your workspaces on this server:\n%s\n\n"
+					"Couldn't list your workspaces on this server:\n%s\n\n"
 							% _first_line(result)) +
-					"If that's the wrong server or user, press \"" + CHANGE_SERVER_TEXT + "\".\n" +
-					"Otherwise create a workspace in P4V (or with `p4 client`) whose root contains\n" +
-					"this project, then press Refresh (the circular-arrow button) in the P4G dock.\n" +
-					"Or enter a workspace name to use directly:",
+					"Create a workspace in P4V whose root contains this project, then press Refresh " +
+					"in the P4Godot panel. Or enter the name of a workspace to use:",
 					"", false, "Use Workspace", false, CHANGE_SERVER_TEXT)
 			if res.extra:
 				if (await _edit_connection()).changed:
@@ -803,10 +800,11 @@ func _pick_client() -> bool:
 			options.append("%s   (%s)" % [ws_name, String(ordered[i].get("Root", ""))])
 			if ws_name == _p4_client:
 				preselect = i
-		var head := "Found a workspace whose root contains this project.\n" if not matches.is_empty() \
-				else "None of your workspaces' roots contain this project - pick one anyway,\nor cancel and create a workspace for it first.\n"
+		var head := "" if not matches.is_empty() \
+				else "None of your workspaces have a root that contains this project. Choose one, " + \
+				"or cancel and create a workspace in P4V first.\n\n"
 		var picked: Dictionary = await _show_option_dialog("P4Godot - Connection Setup",
-				where + head + "Workspace to use for this project (stored per-project, per-user):",
+				where + head + "Workspace for this project:",
 				options, preselect, "Use This Workspace", CHANGE_SERVER_TEXT)
 		if picked.extra:
 			if (await _edit_connection()).changed:
@@ -846,7 +844,7 @@ func _edit_connection() -> Dictionary:
 		_override_port = new_port
 		_override_user = new_user
 		_override_client = ""
-		_log("Connection settings changed - reconnecting...")
+		_log("Connection settings changed. Reconnecting...")
 		_reset_connection_state()
 		# Saved now, not when setup next succeeds: setup can stop at a login
 		# prompt or an empty workspace list, and a restart would then bring the
@@ -879,7 +877,7 @@ func _login_flow() -> bool:
 	var where := "" if _p4_port.is_empty() else (" on %s" % _p4_port)
 	while true:
 		var res: Dictionary = await _show_input_dialog("Log In to Perforce",
-				"Perforce needs you to log in again%s.\nPassword for %s:" % [where, who],
+				"Password for %s%s:" % [who, where],
 				"", false, "Log In", true)
 		if not res.ok:
 			return false
@@ -895,15 +893,14 @@ func _login_flow() -> bool:
 			# Wrong Perforce user (e.g. the OS username default). Let them fix
 			# the user name and go around again.
 			var ures: Dictionary = await _show_input_dialog("Log In to Perforce",
-					"That Perforce user doesn't exist on %s.\nUser name to log in as:" % _p4_port,
-					who, false, "Set User")
+					"That user doesn't exist%s.\n\nUser name:" % where,
+					who, false, "Next")
 			if ures.ok and not String(ures.text).strip_edges().is_empty():
 				_override_user = String(ures.text).strip_edges()
 				who = _override_user
 				continue
-		await _show_alert(("Perforce didn't accept that:\n\n%s\n\nYou can try again in a " +
-				"moment. If it keeps failing, ask whoever runs your Perforce server to " +
-				"reset your password.") % msg)
+		await _show_alert(("Couldn't log in to Perforce.\n\n%s\n\nIf this keeps " +
+				"happening, ask your server admin to reset your password.") % msg)
 	return false # unreachable; while-true exits via return
 
 
@@ -919,7 +916,7 @@ func _offer_login() -> void:
 		_request_refresh()
 	else:
 		_login_declined = true
-		_log("Login declined - Perforce operations will fail until you log in. Press Refresh to try again.")
+		_log("Not logged in to Perforce. To log in, press Refresh in the P4Godot panel.")
 	_login_prompt_active = false
 
 
@@ -969,8 +966,8 @@ func _change_password_flow() -> bool:
 	var where := "" if _p4_port.is_empty() else (" on %s" % _p4_port)
 	while true:
 		var old: Dictionary = await _show_input_dialog("Password Expired",
-				("Your Perforce password%s has expired. The server refuses everything " +
-				"until you choose a new one.\n\nCurrent password for %s:") % [where, who],
+				("Your Perforce password%s has expired. Choose a new one to " +
+				"continue.\n\nCurrent password for %s:") % [where, who],
 				"", false, "Next", true)
 		if not old.ok:
 			return false
@@ -979,25 +976,25 @@ func _change_password_flow() -> bool:
 		if not fresh.ok:
 			return false
 		var again: Dictionary = await _show_input_dialog("Password Expired",
-				"Type the new password once more:", "", false, "Change Password", true)
+				"Confirm new password:", "", false, "Change Password", true)
 		if not again.ok:
 			return false
 		if String(fresh.text) != String(again.text):
-			await _show_alert("The two new passwords didn't match, so nothing was changed. Try again.")
+			await _show_alert("The new passwords didn't match. Your password wasn't changed.")
 			continue
 		var result: Dictionary = await _p4_exec_spec(["passwd"],
 				"%s\n%s\n%s\n" % [String(old.text), String(fresh.text), String(fresh.text)])
 		var answer := _passwd_answer("" if result.output.is_empty() else String(result.output[0]))
 		if result.exit_code != 0 or not answer.contains("Password updated"):
-			await _show_alert(("Perforce didn't change your password:\n\n%s\n\nNothing was " +
-					"changed. You can try again.") % answer)
+			await _show_alert("Couldn't change your password.\n\n%s" % answer)
 			continue
 		# A new password ends every ticket the old one issued (measured), so
 		# log in straight away instead of prompting for what was just typed.
 		var login: Dictionary = await _p4_exec_spec(["login"], String(fresh.text) + "\n")
 		if login.exit_code != 0:
-			await _show_alert("Perforce changed your password, but logging in with it failed. " +
-					"Press Refresh in the P4G panel and log in with the new password.")
+			await _show_alert("Your password was changed, but logging in with it failed. " +
+					"Press Refresh in the P4Godot panel and log in with the new password. " +
+					"See the P4Godot log for details.")
 			return false
 		_log("Changed the Perforce password for %s and logged in." % who)
 		return true
@@ -1017,7 +1014,7 @@ func _offer_password_change() -> void:
 		_request_refresh()
 	else:
 		_login_declined = true
-		_log("The password change didn't finish - Perforce operations will fail until it does. Press Refresh to try again.")
+		_log("The password change wasn't completed. To try again, press Refresh in the P4Godot panel.")
 	_login_prompt_active = false
 
 
@@ -1067,7 +1064,7 @@ func _note_connectivity(result: Dictionary) -> void:
 
 func _mark_unreachable() -> void:
 	if not _server_unreachable():
-		_log("The Perforce server isn't answering - saves won't wait on it for the next minute (press Refresh to retry sooner).")
+		_log("Can't connect to the Perforce server. Saves won't wait for it for the next minute. To retry sooner, press Refresh in the P4Godot panel.")
 	_unreachable_until_msec = Time.get_ticks_msec() + UNREACHABLE_BACKOFF_MSEC
 	_last_contact_msec = 0
 
@@ -1148,7 +1145,7 @@ func _server_unreachable() -> bool:
 ## like p4's own connect failure so every caller treats it as "unknown".
 func _skipped_result() -> Dictionary:
 	return {"exit_code": 1, "output": ["Perforce client error:\n\tConnect to server failed; " +
-			"check $P4PORT. (P4Godot skipped this: the server wasn't answering moments ago.)"]}
+			"check $P4PORT. (P4Godot skipped this command because the server didn't respond earlier.)"]}
 
 
 # ---------------------------------------------------------------------------
@@ -1190,7 +1187,7 @@ func _save_connection_overrides() -> void:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var err := cfg.save(path)
 	if err != OK:
-		_log("Warning: couldn't save the Perforce connection settings to '%s' (error %d)."
+		_log("Couldn't save the Perforce connection settings to %s (error %d)."
 				% [path, err])
 
 
@@ -1211,7 +1208,7 @@ func _load_connection_overrides() -> void:
 	_override_client = settings.get_project_metadata(SETTINGS_SECTION, "override_client", "")
 	if _override_port.is_empty() and _override_user.is_empty() and _override_client.is_empty():
 		return
-	_log("Moved this project's Perforce connection settings out of .godot/ and into your own editor config.")
+	_log("Moved this project's Perforce connection settings from .godot/ to your editor config folder.")
 	_save_connection_overrides()
 	for key in ["override_port", "override_user", "override_client"]:
 		settings.set_project_metadata(SETTINGS_SECTION, key, "")
@@ -1434,7 +1431,8 @@ static func _first_line(result: Dictionary) -> String:
 		return ""
 	for raw in String(output[0]).split("\n"):
 		var line := raw.rstrip("\r").strip_edges()
-		if not line.is_empty():
+		# p4's heading; the reason is on the next line.
+		if not line.is_empty() and line != "Perforce client error:":
 			return line
 	return ""
 
@@ -1443,7 +1441,7 @@ static func _first_line(result: Dictionary) -> String:
 ## there to warn about a big download, not to account for it.
 static func _human_bytes(bytes: int) -> String:
 	if bytes < 1024:
-		return "%d bytes" % bytes
+		return _count(bytes, "byte")
 	if bytes < 1024 * 1024:
 		return "%d KB" % int(round(bytes / 1024.0))
 	if bytes < 1024 * 1024 * 1024:
@@ -1464,7 +1462,7 @@ static func _human_bytes(bytes: int) -> String:
 ## opens in the default changelist.
 func _do_checkout(res_path: String, change: String = "") -> Dictionary:
 	if not await _ensure_identity():
-		return {"ok": false, "reason": "p4 isn't available this session (see the startup log)"}
+		return {"ok": false, "reason": "not connected to Perforce"}
 	var global_path := ProjectSettings.globalize_path(res_path)
 	var edit_args: PackedStringArray = ["edit"]
 	if not change.is_empty() and change != "default":
@@ -1502,7 +1500,7 @@ func _pending_changelist_choices() -> Array:
 ## as _do_checkout, plus "unchanged": true when there was nothing to open.
 func _checkout_if_changed(res_path: String) -> Dictionary:
 	if not await _ensure_identity():
-		return {"ok": false, "reason": "p4 isn't available this session (see the startup log)"}
+		return {"ok": false, "reason": "not connected to Perforce"}
 	var global_path := ProjectSettings.globalize_path(res_path)
 	var rec_result: Dictionary = await _p4_exec_logged(["reconcile", "-e", global_path])
 	var rec_text := "" if rec_result.output.is_empty() else String(rec_result.output[0])
@@ -1537,7 +1535,7 @@ func _resolve_checkout(res_path: String, edit_result: Dictionary,
 		_declined_this_session.erase(res_path)
 		_pending_save_checkout.erase(res_path)
 		if not others.is_empty():
-			_log("Note: '%s' is ALSO currently open (non-exclusively) elsewhere: %s" % [res_path, _format_other_opens(others)])
+			_log("%s is also checked out by %s." % [res_path, _format_other_opens(others)])
 		# Newly opened - reflect it in the changelist tree. Deferred + coalesced,
 		# so this is safe even from the synchronous _do_checkout_sync/_apply_changes.
 		_request_refresh()
@@ -1545,14 +1543,14 @@ func _resolve_checkout(res_path: String, edit_result: Dictionary,
 
 	var reason: String
 	if not others.is_empty():
-		reason = "already checked out by %s" % _format_other_opens(others)
+		reason = "checked out by %s" % _format_other_opens(others)
 	else:
 		var raw := ""
 		if not edit_result.output.is_empty():
 			raw = String(edit_result.output[0]).strip_edges().get_slice("\n", 0)
-		reason = "p4 edit failed (exit %d)%s" % [edit_result.exit_code,
-				"" if raw.is_empty() else ": " + raw]
-	_log("Could not check out '%s' - %s." % [res_path, reason])
+		reason = "p4 failed (exit code %d)" % edit_result.exit_code if raw.is_empty() \
+				else raw.strip_edges().trim_suffix(".")
+	_log("Couldn't check out %s: %s." % [res_path, reason])
 	return {"ok": false, "reason": reason}
 
 
@@ -1588,7 +1586,7 @@ func _needs_checkout_from(result: Dictionary, global_path: String) -> bool:
 		return false
 	if result.exit_code != 0:
 		_fstat_failed[global_path] = Time.get_ticks_msec()
-		_log("Warning: 'p4 fstat' failed (exit %d) for '%s'%s" % [result.exit_code, global_path,
+		_log("Couldn't get the Perforce status of %s (exit code %d)%s" % [global_path, result.exit_code,
 				"" if text.is_empty() else ": " + text.strip_edges().get_slice("\n", 0)])
 		return false
 	return true
@@ -1637,7 +1635,7 @@ func _parse_other_opens(opened_result: Dictionary) -> Array:
 func _format_other_opens(others: Array) -> String:
 	var parts := []
 	for o in others:
-		parts.append("%s (workspace '%s')" % [o.user, o.client])
+		parts.append("%s (workspace %s)" % [o.user, o.client])
 	return ", ".join(parts)
 
 
@@ -1937,7 +1935,7 @@ func _p4_exec_spec(args: PackedStringArray, spec_text: String) -> Dictionary:
 		return {"exit_code": -1, "output": [""]}
 	var tmp := _write_temp_spec(spec_text)
 	if tmp.is_empty():
-		return {"exit_code": -1, "output": ["Could not write a temporary p4 spec file."]}
+		return {"exit_code": -1, "output": ["Couldn't write a temporary file for p4."]}
 	var loud := _should_log_cmd(args) # change -i is always loud (never a probe)
 	args = _with_connection_flags(_escape_path_args(args))
 	var display_args := args + PackedStringArray(["< (spec on stdin)"])
@@ -2080,17 +2078,17 @@ func _write_temp_spec(spec_text: String) -> String:
 		# create the file empty, restrict it, and only then write for real.
 		var pre := FileAccess.open(path, FileAccess.WRITE)
 		if pre == null:
-			_log("Could not open a temp spec file at '%s'." % path)
+			_log("Couldn't create a temporary file at %s." % path)
 			return ""
 		pre.close()
 		if FileAccess.set_unix_permissions(path,
 				FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER) != OK:
 			DirAccess.remove_absolute(path)
-			_log("Could not make the temp spec file private - not writing it.")
+			_log("Couldn't make the temporary file private, so it wasn't used.")
 			return ""
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
-		_log("Could not open a temp spec file at '%s'." % path)
+		_log("Couldn't create a temporary file at %s." % path)
 		return ""
 	f.store_string(spec_text)
 	f.close()
@@ -2390,14 +2388,12 @@ func _refusals(result: Dictionary) -> Dictionary:
 ## The alert text for files Perforce would not open. The exclusive-lock
 ## explanation only appears when a lock was actually the reason.
 func _refusal_alert_text(refused: Dictionary) -> String:
-	var text := "Perforce wouldn't let you take %d file(s):\n\n%s" \
-			% [refused.count, _file_listing(refused.lines)]
+	var text := "Couldn't add %s to a changelist:\n\n%s" \
+			% [_count(int(refused.count), "file"), _file_listing(refused.lines)]
 	if refused.locked:
-		text += ("\n\nThese files are set up so only one person can change them at a " +
-				"time - studios do that for art, because two people's edits to the same " +
-				"image can't be combined. The name after \"also opened by\" above is who " +
-				"has it. Your work is safe on disk, but you can't send it to the server " +
-				"until they finish with the file and let it go.")
+		text += ("\n\nOnly one person at a time can check out an exclusive file. Your " +
+				"changes are still in your workspace, but you can't submit them until the " +
+				"other user submits or reverts the file.")
 	return text
 
 
@@ -2447,7 +2443,7 @@ static func _p4_run_streamed(req: P4Request, output: Array) -> void:
 	var started: Dictionary = OS.execute_with_pipe(req.bin, req.args, false)
 	if started.is_empty():
 		req.exit_code = 127
-		output.append("Couldn't start '%s'.\n" % req.bin)
+		output.append("Couldn't start %s.\n" % req.bin)
 		return
 	var pipes: Array = [started["stdio"], started["stderr"]]
 	var pid: int = started["pid"]
@@ -2765,9 +2761,8 @@ func _show_connection_dialog(port: String, user: String) -> Dictionary:
 	dialog.title = "P4Godot - Connection Settings"
 	dialog.set_ok_button_text("Connect")
 	var vbox := VBoxContainer.new()
-	vbox.add_child(_message_label(("Which Perforce server this project uses, and who you are " +
-			"on it. Stored for this project only, for you only. Leave a box empty to use your " +
-			"normal Perforce settings (a P4CONFIG file, or `p4 set`).")))
+	vbox.add_child(_message_label(("These settings apply only to you and this project. Leave " +
+			"a field empty to use your default Perforce settings (P4CONFIG or p4 set).")))
 	var port_label := Label.new()
 	port_label.text = "Server address:"
 	vbox.add_child(port_label)
@@ -2965,7 +2960,7 @@ static var _res_prefix_re: RegEx
 
 ## Show one of the plugin's dialogs: at the reading width with its text
 ## wrapped, titled "P4Godot" unless it has a title of its own, and with
-## project paths written as the P4G panel writes them (no "res://").
+## project paths written as the P4Godot panel writes them (no "res://").
 func _popup_dialog(dialog: AcceptDialog) -> void:
 	# Every dialog says it is the plugin's: "Check Out" alone could be any
 	# plugin's, or Godot's.
@@ -3006,7 +3001,15 @@ func _message_label(text: String) -> Label:
 	return label
 
 
-## `text` with "res://" dropped from the start of each project path. The P4G
+## "1 file", "3 files": a count with its noun, for messages. Pass `plural` for
+## nouns that don't just take an "s".
+static func _count(n: int, noun: String, plural: String = "") -> String:
+	if n == 1:
+		return "1 " + noun
+	return "%d %s" % [n, plural if not plural.is_empty() else noun + "s"]
+
+
+## `text` with "res://" dropped from the start of each project path. The P4Godot
 ## panel names project files that way, so dialogs and panel agree.
 static func _plain_paths(text: String) -> String:
 	if _res_prefix_re == null:
@@ -3035,7 +3038,7 @@ func _show_alert(text: String) -> void:
 	var lines := text.split("\n")
 	if lines.size() > ALERT_MAX_LINES:
 		text = "\n".join(lines.slice(0, ALERT_MAX_LINES)) + \
-				"\n\n... and %d more lines - press \"Log\" in the P4G panel for the rest." % (lines.size() - ALERT_MAX_LINES)
+				"\n\n... and %s. See the P4Godot log for details." % _count(lines.size() - ALERT_MAX_LINES, "more line")
 	dialog.set_text(text)
 	dialog.confirmed.connect(_on_confirm_dialog_confirmed)
 	dialog.canceled.connect(_on_confirm_dialog_canceled)

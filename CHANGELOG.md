@@ -2,15 +2,31 @@
 
 Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
 
-## Unreleased
+## 0.16.0 — 2026-12-25
 
 - **P4Godot can install `p4` for you**, on macOS, Windows and Linux. When it
   can't find Perforce's command-line program, it offers to download it (about
   12 MB) from Perforce, then carries on connecting. No terminal, administrator
   password or `PATH` change. The download is checked against Perforce's
-  published checksum, and on macOS against Perforce's signature. **I Have It
-  Already...** picks a copy from disk instead, and a `p4` you installed
+  published checksum, and on macOS against Perforce's signature. **Locate
+  p4...** picks a copy from disk instead, and a `p4` you installed
   yourself is always used first.
+
+- **Turning P4Godot on no longer starts with "Unable to write
+  project.godot".** Godot saves that file as soon as you tick the plugin's
+  box, which failed while Perforce kept it read-only. P4Godot now unlocks it
+  first and checks it out once connected. The question about adding P4Godot to
+  Perforce is shorter, and also covers making `project.godot` always writable,
+  so the error doesn't come back after you submit.
+
+- **Clearer messages throughout.** Dialogs, buttons, menus and tooltips are
+  shorter and use the terms P4V and other source control tools use: Revert,
+  Resolve, Mark for Add, Check Out. `docs/ui-text.md` has the rules.
+- **The panel's tab reads P4Godot**, not P4G.
+- **Reconcile and Revert Unchanged say when they couldn't check**, for example
+  because the server didn't answer. They reported that there was nothing to do.
+- **A file locked by someone else names them** when its path has capital
+  letters, too.
 
 - **Get Latest never throws away your work.**
   - A file open with unsaved changes is no longer reloaded over them. P4Godot
@@ -18,7 +34,7 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
     the two versions after saving. Resolve... also waits for the save: before,
     combining a checked-out file right after Get Latest reloaded its tab and
     lost unsaved changes.
-  - Files changed on disk without a checkout get **Check Out Mine, Then Get
+  - Files changed on disk without a checkout get **Check Out and Get
     Latest**: P4Godot checks them out, downloads, and combines your changes
     with the new version. Before, it only said to run Reconcile and start
     again.
@@ -28,21 +44,21 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
   dialogs and windows):
   - Dialogs keep a reading width and wrap their text, instead of stretching
     across the screen; they're titled "P4Godot" and fit their height.
-  - Paths in dialogs read as they do in the P4G panel (`scenes/main.tscn`,
+  - Paths in dialogs read as they do in the P4Godot panel (`scenes/main.tscn`,
     not `res://scenes/main.tscn`).
   - Action colours come from the editor theme, so they stay readable in
     light themes; "delete" was hard to read in the Shelves window.
   - The settings menu is grouped (Editing in Godot, Other programs,
     Workspace, Troubleshooting) and spells "check out" one way.
-  - Right-click menus in the P4G panel have the editor's icons and keep
+  - Right-click menus in the P4Godot panel have the editor's icons and keep
     Revert apart from the rest; "Sync This File" is now "Get Latest
     Version". The FileSystem dock's Perforce actions are in one **P4**
     submenu, as on script tabs and in the code editor.
   - When Perforce isn't reachable, the panel says so and offers **Set Up
     Connection...**.
   - The diff window keeps a file's indentation (tabs were one column wide)
-    and labels its sides "The version you last downloaded" and "Your copy,
-    on disk".
+    and labels its sides "Last downloaded version" and "Your
+    version".
   - The Log wraps long lines, uses a monospace font, and has **Copy All**;
     read-only commands such as `describe` no longer fill it.
   - Date columns in the History and Shelves windows no longer cut off, and
@@ -72,11 +88,11 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
   without asking: edits, new files, deleted files (only ones it saw on disk
   before), and renames as moves. No more dialog on every alt-tab. It looks
   when Godot regains focus and every half minute or so. When a teammate's
-  exclusive lock stops a checkout, it asks at once: **Revert My Change**, or
-  **Keep It** - kept changes are listed with who holds the lock and checked
+  exclusive lock stops a checkout, it asks at once: **Revert**, or
+  **Keep Changes** - kept changes are listed with who holds the lock and checked
   out as soon as the lock goes. A new setting, **Check out changed files
   automatically**, instead lists everything under **Changed, not checked
-  out** in the P4G panel to open one by one. Folders the workspace doesn't
+  out** in the P4Godot panel to open one by one. Folders the workspace doesn't
   map, and folders the ignore file leaves out (build output), aren't walked.
   A delete is opened only at the second look that finds the file missing,
   and more than 20 new or deleted files at once are asked about first. Each file's modification time is remembered once
@@ -99,7 +115,7 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
   startup and when connection setup connects one. Get Latest still never overwrites a file you changed without
   checking it out. Switching back leaves changed, unopened files writable.
   In an `allwrite` workspace a save no longer waits for a checkout first.
-- **The P4G panel lists files outside the Godot project** that are opened in
+- **The P4Godot panel lists files outside the Godot project** that are opened in
   the same workspace, as `../art/hero.psd`, and submitting the default
   changelist sends them too. They used to be left out of the panel, though a
   numbered changelist's submit already took them along.
@@ -112,10 +128,10 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
   renames, and opens the file's history at that change.
 - **Changed lines are marked in the code editor**: added, changed and removed
   lines since the version you downloaded, as you type.
-- **Shelving.** Right-click a changelist in the P4G panel to **Shelve Files**
-  (or **Update Shelf**), **Shelve and Revert**, **Unshelve Files** or
+- **Shelving.** Right-click a changelist in the P4Godot panel to **Shelve Files**
+  (or **Update Shelved Files**), **Shelve and Revert**, **Unshelve Files** or
   **Delete Shelved Files**; a changelist with a shelf lists its shelved files.
-  **Shelves...** in the P4G toolbar lists the newest shelves in the project,
+  **Shelves...** in the P4Godot toolbar lists the newest shelves in the project,
   yours or everyone's, and opens any changelist by number: compare a shelved
   file with the revision it was made from or with your copy, without touching
   your workspace, and unshelve all or some of it into a changelist you pick.
@@ -125,15 +141,16 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
   that the shelf holds what is on disk before it reverts anything. Submitting
   a changelist that has a shelf deletes the shelf first, and says so.
 - **File history.** Right-click a file → **P4: History...** (in the
-  FileSystem dock or the P4G panel) lists every submitted revision with its
+  FileSystem dock or the P4Godot panel) lists every submitted revision with its
   changelist, author, date and full description, following the file back
   through moves. Compare a revision with the one before it, two revisions with
   each other, or a revision with the file on your computer, in the same
   side-by-side view as Diff vs Depot. **Get This Revision** puts an older
   revision on your computer without changing anything on the server.
-- **The addon is now ten scripts instead of one.** `p4godot.gd` is still the
+- **The addon is now eleven scripts instead of one.** `p4godot.gd` is still the
   plugin `plugin.cfg` names; the code it held is split by job into
-  `p4godot_core.gd`, `_files`, `_windows`, `_flows`, `_history`, `_shelves`, `_dock`, `_menus` and `_watch`. Nothing
+  `p4godot_core.gd`, `_files`, `_windows`, `_flows`, `_history`, `_shelves`, `_dock`,
+  `_menus`, `_watch` and `_installer`. Nothing
   changes for users: updating by replacing the `addons/p4godot` folder picks
   up the new files. The self-tests moved out of the addon into
   `tests/p4godot_test.gd`, so the shipped plugin is about 3,000 lines lighter.
@@ -145,7 +162,7 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
   save.
 - **A server whose SSL certificate changed can be trusted again inside
   Godot.** The warning now shows the fingerprint you trusted before and the
-  one the server shows now, and **Trust New Fingerprint** installs exactly
+  one the server shows now, and **Trust Server** installs exactly
   that one. It used to send you to a terminal.
 - **Diff vs Depot on a very large or binary file says so** instead of
   downloading it. Files over 1 MB, on either side, are left to P4V; a file
@@ -153,10 +170,10 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
 
 - **Resolve, inside Godot.** When a teammate submits a newer version of a
   file you have checked out, the two versions have to be combined before
-  you can submit. P4Godot now does that: per file you choose **Combine both
+  you can submit. P4Godot now does that: per file you choose **Merge both
   versions** (text files, when you didn't both change the same lines),
-  **Keep mine** or **Take theirs**. Files that need it are marked "needs
-  resolve" in the P4G panel with **Resolve...** on their right-click menu,
+  **Keep my version** or **Use their version**. Files that need it are marked "needs
+  resolve" in the P4Godot panel with **Resolve...** on their right-click menu,
   Get Latest leads into it, and so does a Submit that finds out-of-date
   files. It used to end at "do it in P4V". Merging the same lines by hand
   still needs P4V.
@@ -194,11 +211,11 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
   that P4Godot can't read is reported as such instead of as "identical".
 - **Reverting a moved file undoes the move.** Reverting the old path of a
   move used to do nothing and say nothing: Perforce refuses it without
-  reporting an error. Reverting either path now asks "Undo the move of A to
+  reporting an error. Reverting either path now asks "Revert the move of A to
   B?" and puts the file back, together with its `.import` or `.uid`.
 - **Revert works on a file that isn't checked out.** If it was changed or
   deleted on your computer, Revert offers to put back the version you
-  downloaded. If it matches, it says there is nothing to throw away.
+  downloaded. If it matches, it says there are no changes to revert.
 - **Deleting a file you had just moved** now marks the original for delete.
   It used to bring the file back under its old name.
 - **Mark for Add explains itself.** A file your ignore rules leave out used
@@ -247,7 +264,7 @@ Notable changes to P4Godot. Versions before 0.5.0 predate this repository.
   - Closing the editor during a transfer leaves `p4` running to finish, where
     it used to wait for it.
   - If you close the progress window, a **Transfer running...** button in the
-    P4G toolbar brings it back, since the window holds the only Cancel.
+    P4Godot toolbar brings it back, since the window holds the only Cancel.
   - One transfer at a time: starting a submit while a download runs (or the
     reverse) is refused with an explanation.
 

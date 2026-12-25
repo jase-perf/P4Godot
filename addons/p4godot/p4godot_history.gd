@@ -142,18 +142,18 @@ static func _history_actions(revs: Array, selected: Array, current_depot: String
 		diff.newer = picked[0]
 		diff.older = picked[0] + 1
 	if picked.is_empty() or picked.size() > 2:
-		diff.reason = "Select one revision to compare it with the one before it, or two to compare them with each other."
+		diff.reason = "Select one or two revisions to compare."
 	elif int(diff.older) >= revs.size():
 		if truncated:
-			diff.reason = "This is the earliest revision shown - the history stops at %d revisions per file." % HISTORY_MAX_REVS
+			diff.reason = "This is the earliest revision shown. History lists up to %d revisions per file." % HISTORY_MAX_REVS
 		else:
-			diff.reason = "This is the first revision of the file - there's nothing earlier to compare it with."
+			diff.reason = "This is the first revision, so there's no earlier one to compare."
 	else:
 		diff.ok = true
 		for idx: int in [int(diff.older), int(diff.newer)]:
 			if HISTORY_NO_CONTENT.has(String(revs[idx].action)):
 				diff.ok = false
-				diff.reason = _no_content_reason(revs[idx], current_depot) + " There's nothing there to compare."
+				diff.reason = _no_content_reason(revs[idx], current_depot)
 	if picked.size() != 1:
 		workspace.reason = "Select one revision."
 		get_rev.reason = "Select one revision."
@@ -161,12 +161,12 @@ static func _history_actions(revs: Array, selected: Array, current_depot: String
 		var rev: Dictionary = revs[picked[0]]
 		var rev_name := _history_rev_name(rev, current_depot)
 		if HISTORY_NO_CONTENT.has(String(rev.action)):
-			workspace.reason = _no_content_reason(rev, current_depot) + " There's nothing there to compare."
-			get_rev.reason = _no_content_reason(rev, current_depot) + " There's nothing there to get."
+			workspace.reason = _no_content_reason(rev, current_depot)
+			get_rev.reason = _no_content_reason(rev, current_depot)
 		elif String(rev.depot) != current_depot:
-			var why := "Revision %s is from before the file was moved or branched to its current name" % rev_name
-			workspace.reason = why + ". Compare it with another revision instead."
-			get_rev.reason = why + ", so getting it would bring back the old file beside this one."
+			var why := "Revision %s is from before the file was moved or branched." % rev_name
+			workspace.reason = why + " Compare it with another revision instead."
+			get_rev.reason = why + " Getting it would restore the old file next to this one."
 		else:
 			if int(rev.rev) == have_rev:
 				get_rev.reason = "You already have revision %s." % rev_name
@@ -175,7 +175,7 @@ static func _history_actions(revs: Array, selected: Array, current_depot: String
 			if local_exists:
 				workspace.ok = true
 			else:
-				workspace.reason = "The file isn't on your computer, so there's nothing to compare."
+				workspace.reason = "The file is missing from your workspace."
 	return {"diff": diff, "workspace": workspace, "get": get_rev}
 
 
@@ -184,10 +184,10 @@ static func _no_content_reason(rev: Dictionary, current_depot: String) -> String
 	var rev_name := _history_rev_name(rev, current_depot)
 	match String(rev.action):
 		"purge":
-			return "Revision %s was purged: the server no longer keeps its content (a +S filetype, or an administrator's obliterate)." % rev_name
+			return "Revision %s was purged, so its content is no longer on the server." % rev_name
 		"archive":
-			return "Revision %s is archived: its content was moved to storage the server has to restore it from first." % rev_name
-	return "Revision %s deleted the file." % rev_name
+			return "Revision %s is archived. An administrator must restore it first." % rev_name
+	return "The file was deleted in revision %s." % rev_name
 
 
 ## The change that last touched each line, from `p4 -Mj -ztag annotate -c -i`:
@@ -261,19 +261,19 @@ func _who_changed_line(res_path: String, line: int, text: String = "", use_text:
 	var local_path := ProjectSettings.globalize_path(res_path)
 	if not use_text:
 		if not FileAccess.file_exists(local_path):
-			return fail.call("'%s' isn't on your computer." % res_path)
+			return fail.call("%s is missing from your workspace." % res_path)
 		text = FileAccess.get_file_as_string(local_path)
 	var now_lines := _split_lines(text)
 	if line < 1 or line > now_lines.size():
-		return fail.call("There's nothing on line %d of '%s'." % [line, res_path])
+		return fail.call("There's nothing on line %d of %s." % [line, res_path])
 	var stat := await _fetch_fstat_record(res_path)
 	if _shutting_down:
 		return fail.call("")
 	var base := _base_revision_of(stat)
 	if base.is_empty():
-		return fail.call("'%s' has never been submitted to Perforce, so every line in it is yours and unsubmitted." % res_path)
+		return fail.call("%s has never been submitted, so its lines have no history." % res_path)
 	if _revision_diffable(String(stat.get("headType", stat.get("type", "text"))), 0).verdict == "binary":
-		return fail.call("'%s' is stored in Perforce as a binary file, so it has no lines to look up." % res_path)
+		return fail.call("Can't look up lines in %s because it's a binary file." % res_path)
 	# The text's line numbers differ from the base revision's once it's
 	# edited: map through the differences between them, compared here rather
 	# than by `p4 diff`, which only sees the file on disk.
@@ -281,7 +281,7 @@ func _who_changed_line(res_path: String, line: int, text: String = "", use_text:
 	if _shutting_down:
 		return fail.call("")
 	if printed.exit_code != 0:
-		return fail.call("Godot couldn't download %s to compare with. Press \"Log\" in the P4G panel to see what Perforce said." % base)
+		return fail.call("Couldn't download %s. See the P4Godot log for details." % base)
 	var base_lines := _split_lines("" if printed.output.is_empty() else String(printed.output[0]))
 	var have_line := _have_line_for(line, _parse_unified_hunks(_line_diff_unified(base_lines, now_lines)))
 	if have_line == 0:
@@ -291,12 +291,12 @@ func _who_changed_line(res_path: String, line: int, text: String = "", use_text:
 		return fail.call("")
 	var changes := _annotate_changes("" if a.output.is_empty() else String(a.output[0]))
 	if have_line > changes.size():
-		return fail.call("Godot couldn't find line %d in Perforce's answer for '%s'. Press \"Log\" in the P4G panel to see what it said." % [line, res_path])
+		return fail.call("Couldn't find who changed line %d of %s. See the P4Godot log for details." % [line, res_path])
 	var change: int = changes[have_line - 1]
 	var desc := await _p4_exec(["-Mj", "-ztag", "describe", "-s", str(change)])
 	var recs := _shelf_records("" if desc.output.is_empty() else String(desc.output[0]))
 	if recs.is_empty():
-		return fail.call("Line %d was last changed in change %d, but Godot couldn't read that change. Press \"Log\" in the P4G panel to see what Perforce said." % [line, change])
+		return fail.call("Line %d was last changed in changelist #%d, but its details couldn't be read. See the P4Godot log for details." % [line, change])
 	return {"ok": true, "reason": "", "local": false, "change": change, "user": String(recs[0].user),
 			"time": int(recs[0].time), "desc": String(recs[0].desc)}
 
@@ -315,10 +315,10 @@ func _show_who_changed_line(res_path: String, line: int, text: String = "", use_
 			await _show_alert(String(who.reason))
 		return
 	if who.local:
-		await _show_alert("Line %d of '%s' is one of your own changes, not submitted yet." % [line, res_path])
+		await _show_alert("Line %d of %s is your own change and hasn't been submitted." % [line, res_path])
 		return
 	var bias := int(Time.get_time_zone_from_system().get("bias", 0))
-	var message := "Line %d of '%s' was last changed in change %d by %s on %s:\n\n%s" % [line, res_path,
+	var message := "Line %d of %s was last changed in changelist #%d by %s on %s:\n\n%s" % [line, res_path,
 			who.change, who.user, _history_date(int(who.time), bias), who.desc]
 	if await _show_confirm_dialog(message, "Show in History", "Close"):
 		await _show_history(res_path, int(who.change))
@@ -361,8 +361,8 @@ func _build_history_window() -> void:
 	_history_tree.select_mode = Tree.SELECT_MULTI
 	_history_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_history_tree.custom_minimum_size = Vector2(0, 220)
-	var titles := ["Revision", "Change", "Date", "User", "Action", "Description"]
-	var widths := [130, 70, 150, 110, 90, 0]
+	var titles := ["Revision", "Changelist", "Date", "User", "Action", "Description"]
+	var widths := [130, 90, 150, 110, 90, 0]
 	for c in titles.size():
 		_history_tree.set_column_title(c, titles[c])
 		_history_tree.set_column_title_alignment(c, HORIZONTAL_ALIGNMENT_LEFT)
@@ -383,13 +383,13 @@ func _build_history_window() -> void:
 	var buttons := HBoxContainer.new()
 	root.add_child(buttons)
 	_history_diff_button = _add_toolbar_button(buttons, "", "Diff vs Previous",
-			"Compare the selected revision with the one before it, or two selected revisions with each other. Double-clicking a revision does the same.",
+			"Compare the selected revision with the one before it. Select two revisions to compare them with each other.",
 			_on_history_diff_pressed)
 	_history_workspace_button = _add_toolbar_button(buttons, "", "Diff vs Workspace",
-			"Compare the selected revision with the file on your computer.",
+			"Compare the selected revision with your version.",
 			_on_history_workspace_pressed)
 	_history_get_button = _add_toolbar_button(buttons, "", "Get This Revision...",
-			"Replace the file on your computer with the selected revision. Nothing on the server changes.",
+			"Replace your version with the selected revision. The server isn't changed.",
 			_on_history_get_pressed)
 
 	dock.add_child(history_window)
@@ -428,9 +428,9 @@ func _show_history(res_path: String, select_change: int = 0) -> void:
 			return
 	if parsed.revs.is_empty():
 		if parsed.untracked:
-			await _show_alert("'%s' has never been submitted to Perforce, so it has no history yet." % res_path)
+			await _show_alert("%s has never been submitted, so it has no history." % res_path)
 		else:
-			await _show_alert("Godot couldn't read the history of '%s'. Press \"Log\" in the P4G panel to see what Perforce said." % res_path)
+			await _show_alert("Couldn't read the history of %s. See the P4Godot log for details." % res_path)
 		return
 	if history_window == null or not is_instance_valid(history_window):
 		_build_history_window()
@@ -468,14 +468,14 @@ func _populate_history() -> void:
 		item.set_text(5, String(rev.desc).get_slice("\n", 0))
 		item.set_tooltip_text(5, String(rev.desc))
 		item.set_metadata(0, i)
-	var heading := "  %s - %d revisions" % [_history_depot_path, own]
+	var heading := "  %s - %s" % [_history_depot_path, _count(own, "revision")]
 	if not _history_renamed_from.is_empty():
-		heading = "  %s - renamed from %s, and the rename isn't submitted yet. These are the revisions under the old name." \
+		heading = "  %s - renamed from %s (not submitted). Showing the history of the old name." \
 				% [_history_depot_path.get_file(), _history_renamed_from]
 	elif _history_revs.size() > own:
-		heading += ", and %d from before it was moved or branched here" % (_history_revs.size() - own)
+		heading += ", plus %d from before it was moved or branched" % (_history_revs.size() - own)
 	if _history_truncated:
-		heading += " (the newest %d per file)" % HISTORY_MAX_REVS
+		heading += " (most recent %d per file)" % HISTORY_MAX_REVS
 	_history_heading.text = heading
 	var first := root.get_first_child()
 	for item in root.get_children():
@@ -523,7 +523,7 @@ func _update_history_buttons() -> void:
 		_history_detail.text = ""
 		return
 	var rev: Dictionary = _history_revs[picked[0]]
-	var lines := ["Change %d by %s@%s on %s - %s" % [rev.change, rev.user, rev.client,
+	var lines := ["Changelist #%d by %s@%s on %s - %s" % [rev.change, rev.user, rev.client,
 			_history_date(int(rev.time), int(Time.get_time_zone_from_system().get("bias", 0))), rev.action]]
 	if not String(rev.from).is_empty():
 		lines.append("From %s" % rev.from)
@@ -533,7 +533,7 @@ func _update_history_buttons() -> void:
 
 
 func _history_rev_label(rev: Dictionary) -> String:
-	return "%s#%d  (change %d, %s)" % [rev.depot, rev.rev, rev.change, rev.user]
+	return "%s#%d  (changelist #%d, %s)" % [rev.depot, rev.rev, rev.change, rev.user]
 
 
 func _on_history_diff_pressed() -> void:
@@ -565,8 +565,8 @@ func _revision_not_diffable_text(rev: Dictionary) -> String:
 	var check := _revision_diffable(String(rev.type), int(rev.size))
 	match String(check.verdict):
 		"binary":
-			return "Revision #%d of '%s' is stored in Perforce as a binary file (an image, sound or model), so there's nothing to show side by side." \
-					% [rev.rev, String(rev.depot).get_file()]
+			return "Can't show a diff of %s#%d because it's a binary file." \
+					% [String(rev.depot).get_file(), rev.rev]
 		"too big":
 			return _diff_too_big_message("%s#%d" % [String(rev.depot).get_file(), rev.rev], int(check.size))
 	return ""
@@ -589,22 +589,22 @@ func _diff_revisions(older: Dictionary, newer: Dictionary) -> void:
 		return
 	var text := "" if d.output.is_empty() else String(d.output[0])
 	if d.exit_code != 0 or not text.contains("===="):
-		await _show_alert("Godot couldn't compare %s with %s. Press \"Log\" in the P4G panel to see what Perforce said." % [old_spec, new_spec])
+		await _show_alert("Couldn't compare %s with %s. See the P4Godot log for details." % [old_spec, new_spec])
 		return
 	if _diff2_identical(text):
 		var note := "" if older.depot == newer.depot \
-				else " - the later one moved or copied the file without changing it"
-		await _show_alert("%s and %s have the same content%s." % [old_spec, new_spec, note])
+				else " The file was moved or copied without changes."
+		await _show_alert("%s and %s are identical.%s" % [old_spec, new_spec, note])
 		return
 	if not text.contains("@@"):
-		await _show_alert("%s and %s are different, but Perforce didn't say which lines changed, so there's nothing to show side by side. Press \"Log\" in the P4G panel to see what it said." % [old_spec, new_spec])
+		await _show_alert("%s and %s are different, but a line-by-line comparison isn't available." % [old_spec, new_spec])
 		return
 	var a := await _p4_exec(["print", "-q", old_spec])
 	var b := await _p4_exec(["print", "-q", new_spec])
 	if _shutting_down:
 		return
 	if a.exit_code != 0 or b.exit_code != 0:
-		await _show_alert("Godot couldn't download both revisions to compare them. Press \"Log\" in the P4G panel to see what Perforce said.")
+		await _show_alert("Couldn't download the revisions to compare. See the P4Godot log for details.")
 		return
 	_show_diff("" if a.output.is_empty() else String(a.output[0]),
 			"" if b.output.is_empty() else String(b.output[0]), text,
@@ -622,7 +622,7 @@ func _diff_revision_vs_workspace(res_path: String, rev: Dictionary) -> void:
 	var local_path := ProjectSettings.globalize_path(res_path)
 	var f := FileAccess.open(local_path, FileAccess.READ)
 	if f == null:
-		await _show_alert("Godot couldn't read '%s' from your computer, so it can't compare it. Check the file still exists and isn't open in another program." % res_path)
+		await _show_alert("Can't read %s. Check that the file exists and isn't open in another program." % res_path)
 		return
 	if f.get_length() > DIFF_MAX_BYTES:
 		await _show_alert(_diff_too_big_message(res_path, int(f.get_length())))
@@ -638,18 +638,18 @@ func _diff_revision_vs_workspace(res_path: String, rev: Dictionary) -> void:
 	var text := "" if d.output.is_empty() else String(d.output[0])
 	match _diff_verdict(text, int(d.exit_code)):
 		"same":
-			await _show_alert("'%s' on your computer is identical to revision #%d." % [res_path, rev.rev])
+			await _show_alert("Your version of %s is identical to revision #%d." % [res_path, rev.rev])
 			return
 		"changed":
 			pass
 		_:
-			await _show_alert("Godot couldn't compare '%s' with revision #%d. Press \"Log\" in the P4G panel to see what Perforce said." % [res_path, rev.rev])
+			await _show_alert("Couldn't compare %s with revision #%d. See the P4Godot log for details." % [res_path, rev.rev])
 			return
 	var old := await _p4_exec(["print", "-q", spec])
 	if _shutting_down:
 		return
 	if old.exit_code != 0:
-		await _show_alert("Godot couldn't download revision #%d of '%s'. Press \"Log\" in the P4G panel to see what Perforce said." % [rev.rev, res_path])
+		await _show_alert("Couldn't download revision #%d of %s. See the P4Godot log for details." % [rev.rev, res_path])
 		return
 	_show_diff("" if old.output.is_empty() else String(old.output[0]), new_text, text,
 			_history_rev_label(rev), DIFF_WORKSPACE_LABEL, res_path)
@@ -664,13 +664,12 @@ func _get_revision(res_path: String, rev: Dictionary) -> void:
 		return
 	var action := String(stat.get("action", ""))
 	if not action.is_empty():
-		await _show_alert(("'%s' is checked out (opened for %s), and Perforce can't put an " +
-				"older revision in place of a checked-out file. Submit or revert your change " +
-				"first, then try again.") % [res_path, action])
+		await _show_alert(("Can't get another revision of %s because the file is checked out. " +
+				"Submit or revert your changes first.") % res_path)
 		return
-	var ok: bool = await _show_confirm_dialog(("Replace '%s' on your computer with revision " +
-			"#%d (change %d by %s)?\n\nNothing on the server changes. Get Latest brings the " +
-			"file back up to date later.") % [res_path, rev.rev, rev.change, rev.user],
+	var ok: bool = await _show_confirm_dialog(("Replace %s with revision #%d (changelist #%d " +
+			"by %s)?\n\nThe server isn't changed. Use Get Latest to return to the newest version.") % [
+			res_path, rev.rev, rev.change, rev.user],
 			"Get Revision #%d" % int(rev.rev), "Cancel")
 	if not ok:
 		return
@@ -683,9 +682,9 @@ func _get_revision(res_path: String, rev: Dictionary) -> void:
 	if _shutting_down:
 		return
 	if rewrote and have == int(rev.rev):
-		_log("Got revision #%d of '%s'." % [rev.rev, res_path])
+		_log("Got revision #%d of %s." % [rev.rev, _plain_paths(res_path)])
 	elif rewrote:
-		await _show_alert("Godot asked Perforce for revision #%d of '%s', but Perforce says you now have #%d. Press \"Log\" in the P4G panel to see what it said." \
+		await _show_alert("Couldn't get revision #%d of %s. Your workspace has revision #%d. See the P4Godot log for details." \
 				% [rev.rev, res_path, have])
 	if history_window != null and is_instance_valid(history_window) and _history_res_path == res_path:
 		_history_have_rev = have

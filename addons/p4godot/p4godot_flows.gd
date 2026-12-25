@@ -62,7 +62,7 @@ const BIG_DOWNLOAD_BYTES := 50 * 1024 * 1024
 
 ## The Get Latest button that checks out files changed on disk first, so the
 ## download combines them with the new version instead of skipping them.
-const KEEP_MINE_TEXT := "Check Out Mine, Then Get Latest"
+const KEEP_MINE_TEXT := "Check Out and Get Latest"
 
 
 # Single-flights the flow. The dock's other long operations each have one
@@ -105,14 +105,13 @@ func _get_latest_body(approved: bool = false, not_checked_out: Array = []) -> St
 	var notes := _sync_notes(preview)
 	var kept_only: bool = not (notes.modified.is_empty() and notes.existing.is_empty())
 	if bool(notes.nothing_in_depot) and found.names.is_empty() and not kept_only:
-		var none := ("Perforce has nothing stored under this project folder yet, so there " +
-				"is nothing to download. Press \"Reconcile...\" to put the project into " +
-				"Perforce for the first time.")
+		var none := ("The Perforce server has no files for this project yet. " +
+				"Press Reconcile... to add the project.")
 		await _show_alert(none)
 		return none
 	if found.names.is_empty() and int(preview.get("exit_code", 0)) != 0 \
 			and notes.problems.is_empty():
-		var failed := "Perforce couldn't work out what to download:\n\n%s" % _first_line(preview)
+		var failed := "Can't check the server for newer versions:\n\n%s" % _first_line(preview)
 		await _show_alert(failed)
 		return failed
 	if not _get_latest_has_work(found, notes):
@@ -120,19 +119,18 @@ func _get_latest_body(approved: bool = false, not_checked_out: Array = []) -> St
 		# recognises has to surface here. Claiming "up to date" over the top of
 		# it is how a protected subtree - or any message not enumerated below -
 		# would leave someone working against a stale project.
-		var idle := ("Your project is already up to date - nobody has submitted anything " +
-				"you don't have yet.")
+		var idle := "All files are up to date."
 		if kept_only:
 			# Newer versions exist, but only of files p4 won't overwrite. "Up to
 			# date" would be false, and nothing else would ever tell the user.
 			idle = "Nothing was downloaded."
 			if not notes.modified.is_empty():
-				idle += _kept_modified_text(notes.modified)
+				idle += _kept_modified_text(notes.modified, not approved)
 			if not notes.existing.is_empty():
 				idle += _kept_existing_text(notes.existing)
 		if not notes.problems.is_empty():
-			idle = ("Nothing to download." if not kept_only else idle + "\n\n") \
-					+ " Perforce also said:\n\n%s" % _file_listing(notes.problems, 5)
+			idle = ("Nothing was downloaded." if not kept_only else idle) \
+					+ "\n\nMessages from the Perforce server:\n\n%s" % _file_listing(notes.problems, 5)
 		if notes.modified.is_empty() or approved:
 			idle += _check_out_failures_text(not_checked_out)
 			await _show_alert(idle)
@@ -165,21 +163,20 @@ func _get_latest_body(approved: bool = false, not_checked_out: Array = []) -> St
 		# The edits can't be protected, so nothing is downloaded: a reload
 		# would lose them, and leaving the tab on an old version invites a
 		# save over the new one.
-		var stopped := ("Get Latest stopped before downloading anything. You have unsaved " +
-				"changes in files that are getting a newer version, and P4Godot couldn't " +
-				"check them out to keep those changes:\n\n%s\n\nSave or undo your changes " +
-				"to them, then press \"Get Latest...\" again.") % _file_listing(kept_back.failed, 20)
+		var stopped := ("Get Latest stopped. Nothing was downloaded.\n\n" +
+				"Couldn't check out these files, which have unsaved changes and a newer version " +
+				"on the server:\n\n%s\n\nSave or undo your changes, then press " +
+				"Get Latest... again.") % _file_listing(kept_back.failed, 20)
 		var did := held.filter(func(h: String) -> bool:
 				return not kept_back.failed.any(func(f: String) -> bool: return f.begins_with(h + " - ")))
 		if not did.is_empty():
-			stopped += ("\n\nThese were checked out on the way and stay checked out:\n\n%s") \
-					% _file_listing(did, 20)
+			stopped += "\n\nThese files were checked out:\n\n%s" % _file_listing(did, 20)
 		await _show_alert(stopped)
 		return stopped
 	var mine_failed: Array = not_checked_out.duplicate()
 	if answer == "extra":
 		mine_failed.append_array((await _check_out_for_get_latest(notes.modified)).failed)
-	_log("Get Latest: %d file(s), %s..." % [found.names.size(), _human_bytes(int(found.bytes))])
+	_log("Getting the latest version of %s (%s)..." % [_count(found.names.size(), "file"), _human_bytes(int(found.bytes))])
 	var tracker := P4Progress.new()
 	tracker.total_files = int(found.adds) + int(found.updates)
 	tracker.total_bytes = int(found.bytes)
@@ -191,7 +188,7 @@ func _get_latest_body(approved: bool = false, not_checked_out: Array = []) -> St
 		if FileAccess.file_exists(String(local)):
 			preexisting[_path_key(String(local))] = true
 	var started_unix := int(Time.get_unix_time_from_system())
-	_progress_begin("P4Godot - Get Latest", "Downloading %d file(s) from Perforce" % tracker.total_files,
+	_progress_begin("P4Godot - Get Latest", "Downloading %s" % _count(tracker.total_files, "file"),
 			tracker)
 	var synced: Dictionary = await _safe_sync([_project_scope()], tracker)
 	if _shutting_down:
@@ -199,7 +196,7 @@ func _get_latest_body(approved: bool = false, not_checked_out: Array = []) -> St
 	var cancelled: bool = bool(synced.get("cancelled", false))
 	var cleaned := 0
 	if cancelled:
-		_progress_note("Tidying up after the cancelled download...")
+		_progress_note("Removing partly downloaded files...")
 		cleaned = await _cleanup_cancelled_sync(found, preexisting, tracker, started_unix)
 	elif int(synced.exit_code) == 0:
 		tracker.finish()
@@ -263,15 +260,15 @@ func _get_latest_body(approved: bool = false, not_checked_out: Array = []) -> St
 			held.filter(func(h: String) -> bool: return not gone.has(h)), gone) \
 			+ _check_out_failures_text(mine_failed)
 	if cancelled:
-		var head := "Get Latest was cancelled before it finished."
+		var head := "Get Latest was cancelled."
 		if cleaned > 0:
-			head += " %d unfinished file(s) were removed from the project folder." % cleaned
-		var tail := "Press \"Get Latest...\" again to fetch the rest."
+			head += " Removed %s." % _count(cleaned, "partly downloaded file")
+		var tail := "Press Get Latest... again to download the rest."
 		if remaining == 0:
-			tail = "As it turns out, everything had already arrived."
+			tail = "All files were downloaded before the cancel took effect."
 		elif remaining > 0:
-			tail = "%d file(s) are still to download. Press \"Get Latest...\" again to fetch them." \
-					% remaining
+			tail = "%s left to update. Press Get Latest... again to finish." \
+					% _count(remaining, "file")
 		report = "%s\n\n%s\n\n%s" % [head, report, tail]
 	else:
 		var moved := _transfer_summary(tracker)
@@ -312,8 +309,8 @@ func _check_out_for_get_latest(names: Array) -> Dictionary:
 func _check_out_failures_text(failed: Array) -> String:
 	if failed.is_empty():
 		return ""
-	return ("\n\nCouldn't check out:\n\n%s\n\nThose keep your version and didn't get the new " +
-			"one.") % _file_listing(failed, 20)
+	return ("\n\nCouldn't check out:\n\n%s\n\nYour versions were kept, and the newer versions " +
+			"weren't downloaded.") % _file_listing(failed, 20)
 
 
 ## After a cancelled sync, remove what the killed p4 left half-written.
@@ -365,9 +362,9 @@ func _cleanup_cancelled_sync(found: Dictionary, preexisting: Dictionary, tracker
 			for rec in _parse_ztag(have):
 				delivered[_path_key(String(rec.get("path", "")))] = true
 	if not answered:
-		_log("Couldn't ask the server which files had arrived, so nothing was removed. " +
-				"If the next Get Latest lists files it would not download, delete those " +
-				"files from the project folder and run it again.")
+		_log("Couldn't check which files finished downloading, so none were removed. If the " +
+				"next Get Latest says a file already exists, it may be incomplete: delete it " +
+				"from the project folder and run Get Latest again.")
 		candidates.clear()
 	for local_any in candidates:
 		var local := String(local_any)
@@ -393,7 +390,7 @@ func _cleanup_cancelled_sync(found: Dictionary, preexisting: Dictionary, tracker
 			_set_file_writable(full, true)
 			DirAccess.remove_absolute(full)
 	if not removed.is_empty():
-		_log("Removed %d unfinished file(s) left by the cancelled download." % removed.size())
+		_log("Removed %s." % _count(removed.size(), "partly downloaded file"))
 	return removed.size()
 
 
@@ -440,7 +437,7 @@ func _safe_sync(targets: PackedStringArray, tracker: P4Progress = null) -> Dicti
 	if stuck.is_empty() or _shutting_down or cancelled:
 		return {"result": result, "done": done, "notes": notes, "exit_code": exit_code,
 				"cancelled": cancelled}
-	_log("Retrying %d unlocked but unchanged file(s) as read-only..." % stuck.size())
+	_log("Retrying %s as read-only (writable but unchanged)..." % _count(stuck.size(), "file"))
 	# The retry names each stuck file by its local path, which means "the head
 	# revision". A file asked for at a revision (`//depot/f#3`, from the history
 	# window) has to be asked for at that revision again.
@@ -497,23 +494,24 @@ static func _path_key(path: String) -> String:
 
 ## The paragraph naming files `sync -s` left alone. Shared by the confirmation,
 ## the "nothing to download" message and the final report, because all three
-## have to say it and it must not drift between them.
-func _kept_modified_text(modified: Array) -> String:
-	return ("\n\nPerforce would not overwrite %d file(s) that have a newer version on the " +
-			"server:\n\n%s\n\nThose are changed on your disk but not checked out, so Perforce " +
-			"left your version alone instead of throwing it away. To combine your changes " +
-			"with the new version, press \"Get Latest...\" again and choose \"%s\".") \
-			% [modified.size(), _file_listing(modified, 30), KEEP_MINE_TEXT]
+## have to say it and it must not drift between them. `offered`: the dialog has
+## the KEEP_MINE_TEXT button itself.
+func _kept_modified_text(modified: Array, offered: bool = false) -> String:
+	var next_step := ("To merge your changes with the newer versions, choose %s\"%s\".") \
+			% ["" if offered else "Get Latest... again, then ", KEEP_MINE_TEXT]
+	return ("\n\n%s not updated (changed in your workspace but not checked out):\n\n%s\n\n" +
+			"Your versions were kept. %s") \
+			% [_count(modified.size(), "file"), _file_listing(modified, 30), next_step]
 
 
 ## The paragraph naming files the server added that collide with a file
 ## already on disk which Perforce never put there. Reconcile is the wrong
 ## advice here: the local file isn't a changed copy of anything.
 func _kept_existing_text(existing: Array) -> String:
-	return ("\n\n%d new file(s) from the server were not downloaded, because a file with " +
-			"the same name is already on your disk and Perforce didn't put it there:\n\n%s\n\n" +
-			"Your file is untouched. Move or rename it, then press \"Get Latest...\" again to " +
-			"get the server's version.") % [existing.size(), _file_listing(existing, 30)]
+	return ("\n\n%s not downloaded (a file with the same name already exists on your " +
+			"computer):\n\n%s\n\nYour version was kept. To get the server's version, move or " +
+			"rename yours, then try again.") \
+			% [_count(existing.size(), "file"), _file_listing(existing, 30)]
 
 
 ## Whether a sync has anything to do. Records alone are not the answer: a file
@@ -671,45 +669,39 @@ func _get_latest_confirm_text(found: Dictionary, notes: Dictionary,
 
 	var note := ""
 	if not held.is_empty():
-		note += ("\n\nYou have unsaved changes in %d of them:\n\n%s\n\nP4Godot checks " +
-				"%s out first instead of reloading, so your changes stay in the editor. " +
-				"Save, then right-click each one in the P4G panel and choose \"Resolve...\" " +
-				"to combine your changes with the new version.") \
-				% [held.size(), _file_listing(held), "it" if held.size() == 1 else "them"]
+		note += ("\n\nYou have unsaved changes in %s:\n\n%s\n\n%s will be checked out, not " +
+				"reloaded, so your changes stay in the editor. Afterwards, save and choose " +
+				"\"Resolve...\" in the P4Godot panel to merge them with the newer version.") \
+				% [_count(held.size(), "file"), _file_listing(held),
+				"This file" if held.size() == 1 else "These files"]
 	if not reloading.is_empty():
-		note += ("\n\n%d of them %s open in the editor and will be reloaded to show the " +
-				"new version:\n\n%s") \
-				% [reloading.size(), "is" if reloading.size() == 1 else "are",
-				_file_listing(reloading)]
+		note += "\n\n%s open in the editor will be reloaded:\n\n%s" \
+				% [_count(reloading.size(), "file"), _file_listing(reloading)]
 	if not orphaned.is_empty():
-		note += ("\n\nCAREFUL: %d file(s) being deleted %s open in the editor:\n\n%s\n\n" +
-				"Godot can't close a scene tab for you, so the tab stays open on a file " +
-				"that no longer exists - and saving it would put the file back and add it " +
-				"to the depot again. Close those tabs without saving.") \
-				% [orphaned.size(), "is" if orphaned.size() == 1 else "are",
-				_file_listing(orphaned)]
+		note += ("\n\n%s open in the editor will be removed:\n\n%s\n\nAfterwards, close each " +
+				"tab without saving. Saving would put the file back in your project.") \
+				% [_count(orphaned.size(), "file"), _file_listing(orphaned)]
 	if int(notes.opened_behind) > 0:
-		note += ("\n\nYou have %d file(s) checked out that are behind the server. " +
-				"Perforce never overwrites a file you have checked out, so your version " +
-				"is safe - but you will have to combine the two before you can submit. " +
-				"P4Godot names them when it's finished.") % notes.opened_behind
+		note += ("\n\nThe server has a newer version of %s you have checked out. Your version " +
+				"won't be overwritten, but you'll need to resolve the two versions before you can submit.") \
+				% _count(int(notes.opened_behind), "file")
 	var kept: Array = notes.get("modified", [])
 	if not kept.is_empty():
-		note += ("\n\n%d file(s) are changed on your disk but not checked out, and Perforce " +
-				"won't overwrite them:\n\n%s\n\n\"%s\" checks them out and combines " +
-				"your changes with the new version. \"Get Latest\" leaves them as they are " +
-				"for now.") % [kept.size(), _file_listing(kept), KEEP_MINE_TEXT]
+		note += ("\n\nSkipping %s changed but not checked out:\n\n%s\n\n" +
+				"\"%s\" also checks out these files, so you can merge your changes with the " +
+				"newer version. \"Get Latest\" skips them.") \
+				% [_count(kept.size(), "file"), _file_listing(kept), KEEP_MINE_TEXT]
 	var colliding: Array = notes.get("existing", [])
 	if not colliding.is_empty():
-		note += ("\n\n%d new file(s) from the server will NOT be downloaded, because a " +
-				"file with the same name is already on your disk and Perforce didn't put " +
-				"it there:\n\n%s\n\nMove or rename yours first if you want the server's.") \
-				% [colliding.size(), _file_listing(colliding)]
+		note += ("\n\n%s won't be downloaded, because a file with the same name already " +
+				"exists on your computer:\n\n%s\n\nTo get the server's version, move or rename " +
+				"yours first.") % [_count(colliding.size(), "file"), _file_listing(colliding)]
 	if int(found.malformed) > 0:
-		note += ("\n\n%d line(s) of Perforce's answer couldn't be read, so this list may " +
-				"be incomplete. Run \"Get Latest...\" again afterwards.") % found.malformed
+		note += ("\n\n%s of the server's reply couldn't be read, so this list may be " +
+				"incomplete. Press Get Latest... again afterwards.") \
+				% _count(int(found.malformed), "line")
 	if int(found.bytes) >= BIG_DOWNLOAD_BYTES:
-		note += "\n\nThis is a large download and may take a while. The editor stays usable."
+		note += "\n\nThis is a large download and may take a while. You can keep using the editor."
 
 	# Say what will happen, not just how many files are involved: "download 200
 	# files" is wrong when all 200 are being erased from the project folder.
@@ -717,18 +709,18 @@ func _get_latest_confirm_text(found: Dictionary, notes: Dictionary,
 	var size := _human_bytes(int(found.bytes))
 	var headline := ""
 	if writes > 0 and int(found.deletes) > 0:
-		headline = ("Download %d file(s) (%s) from the server, and remove %d from your " +
-				"project folder?") % [writes, size, found.deletes]
+		headline = "Download %s (%s) and remove %s from your project?" \
+				% [_count(writes, "file"), size, _count(int(found.deletes), "file")]
 	elif writes > 0:
-		headline = "Download %d file(s) (%s) from the server?" % [writes, size]
+		headline = "Download %s (%s)?" % [_count(writes, "file"), size]
 	elif int(found.deletes) > 0:
-		headline = ("Remove %d file(s) from your project folder? They were deleted on the " +
-				"server. Nothing is downloaded.") % found.deletes
+		headline = ("Remove %s from your project? Nothing will be downloaded, because the " +
+				"only changes on the server are deletes.") % _count(int(found.deletes), "file")
 	else:
 		# No records at all, but _get_latest_has_work said yes - so the work is
 		# on files you have checked out, which p4 never overwrites, or on lines
 		# of p4's answer that couldn't be read.
-		headline = "No files need downloading. Bring Perforce's record of what you have up to date?"
+		headline = "No files to download. Continue with Get Latest?"
 	return "%s\n\n%s%s" % [headline, _file_listing(found.names), note]
 
 
@@ -776,7 +768,7 @@ func _reload_after_sync(done: Dictionary, clobbered: Array) -> Dictionary:
 			continue
 		if unsaved.has(res):
 			unsaved_left.append(res)
-			_log("Not reloading '%s': it has unsaved changes. The new version is on disk." % res)
+			_log("Didn't reload %s: it has unsaved changes. The newer version is in your workspace." % res)
 			continue
 		if _shutting_down:
 			break
@@ -837,7 +829,7 @@ func _resolve_flow(only: Array = []) -> int:
 	if not only.is_empty():
 		waiting = waiting.filter(func(w: Dictionary) -> bool: return String(w.res_path) in only)
 	if waiting.is_empty():
-		await _show_alert("Nothing is waiting to be combined with a teammate's version.")
+		await _show_alert("No files to resolve.")
 		_request_refresh()
 		return 0
 	var left := 0
@@ -853,10 +845,9 @@ func _resolve_flow(only: Array = []) -> int:
 	if not unsaved_waiting.is_empty():
 		waiting = waiting.filter(func(w: Dictionary) -> bool: return not unsaved_waiting.has(String(w.res_path)))
 		left += unsaved_waiting.size()
-		await _show_alert(("%d file(s) waiting to be combined have changes you haven't " +
-				"saved:\n\n%s\n\nSave them first, then right-click each one in the P4G panel " +
-				"and choose \"Resolve...\". Combining now would combine the copy on disk " +
-				"without your unsaved changes.") % [unsaved_waiting.size(), _file_listing(unsaved_waiting)])
+		await _show_alert(("Can't resolve %s with unsaved changes:\n\n%s\n\nSave first, then " +
+				"right-click the file in the P4Godot panel and choose Resolve....") \
+				% [_count(unsaved_waiting.size(), "file"), _file_listing(unsaved_waiting)])
 	for i in waiting.size():
 		var outcome := await _resolve_one(waiting[i], i + 1, waiting.size())
 		if outcome == "combined" or outcome == "theirs":
@@ -873,9 +864,9 @@ func _resolve_flow(only: Array = []) -> int:
 			if res.begins_with("res://") and _is_open_in_editor(res):
 				await _reload_path(res)
 	if left == 0:
-		_log("Resolved %d file(s). They can be submitted now." % waiting.size())
+		_log("Resolved %s." % _count(waiting.size(), "file"))
 	else:
-		_log("%d file(s) still need resolving before they can be submitted." % left)
+		_log("%s left to resolve before you can submit." % _count(left, "file"))
 	return left
 
 
@@ -886,9 +877,8 @@ func _resolve_one(file: Dictionary, position: int, total: int) -> String:
 	var res := String(file.res_path)
 	var local := String(file.local)
 	if bool(file.special):
-		await _show_alert(("'%s' needs more than its content combined - it was moved, deleted " +
-				"or changed type on the server. P4Godot can't do that one. In P4V, right-click " +
-				"the file and choose \"Resolve Files...\".") % res)
+		await _show_alert(("Can't resolve %s in P4Godot, because it was moved, deleted or " +
+				"changed type.\n\nIn P4V, right-click the file and choose Resolve Files....") % res)
 		return "later"
 	var can_combine := not bool(file.binary)
 	var shelf := String(file.get("shelf", ""))
@@ -896,47 +886,42 @@ func _resolve_one(file: Dictionary, position: int, total: int) -> String:
 		var options := PackedStringArray()
 		var modes: Array = []
 		if can_combine:
-			options.append("Combine both versions")
+			options.append("Merge both versions")
 			modes.append("combine")
 		if shelf.is_empty():
-			options.append("Keep mine (their changes are left out)")
-			options.append("Take theirs (my changes are thrown away)")
+			options.append("Keep my version")
+			options.append("Use their version")
 		else:
-			options.append("Keep mine (the shelved changes are left out)")
-			options.append("Take the shelved version (my changes are thrown away)")
+			options.append("Keep my version")
+			options.append("Use the shelved version")
 		modes.append("mine")
 		modes.append("theirs")
-		options.append("Decide later")
+		options.append("Skip for now")
 		modes.append("later")
-		var message := ("A teammate submitted a newer version of this file while you had it " +
-				"checked out:\n\n    %s\n\nYour version is on your computer; theirs is on the " +
-				"server. Choose what the file should contain when you submit.") % res
+		var message := ("%s has a newer version on the server, submitted while you had the " +
+				"file checked out.") % res
 		if not shelf.is_empty():
-			message = ("You unshelved changelist #%s onto this file while you had your own " +
-					"changes in it:\n\n    %s\n\nYour version is on your computer; the shelved " +
-					"one is on the server. Choose what the file should contain.") % [shelf, res]
+			message = ("%s has your own changes as well as the changes unshelved from " +
+					"changelist #%s.") % [res, shelf]
 		if can_combine:
-			message += ("\n\n\"Combine\" keeps both sets of changes, as long as you didn't " +
-					"both change the same lines.")
+			message += "\n\nMerge both versions, or keep one and lose the changes in the other."
 			if _is_godot_text_resource(res):
-				message += (" This is one of Godot's own file formats, and a combined one " +
-						"can come out broken - open it and check it before you submit.")
+				message += (" Merging can break Godot files, so open the merged file and check it " +
+						"before you submit.")
 		else:
-			message += ("\n\nThis kind of file can't be combined: one version wins and the " +
-					"other is lost from the newest revision. Talk to whoever made the other " +
-					"change before you choose.")
+			message += ("\n\nThese versions can't be merged automatically. The changes in the " +
+					"version you don't keep will be lost.")
 		var pick: Dictionary = await _show_option_dialog("Resolve (%d of %d)" % [position, total],
-				message, options, 0, "Continue", "", "Stop Here")
+				message, options, 0, "Continue", "", "Stop")
 		if not pick.ok:
 			return "stop"
 		var mode := String(modes[int(pick.index)])
 		if mode == "later":
 			return "later"
 		if mode == "theirs" and not await _show_confirm_dialog(
-				("Throw away your changes to '%s' and take %s?\n\n" +
-				"Everything you changed in this file is lost, and this can't be undone.") % [res,
-				"your teammate's version" if shelf.is_empty() else "the shelved version"],
-				"Take Theirs" if shelf.is_empty() else "Take Shelved", "Go Back"):
+				"Use %s of %s? Your changes to this file will be lost." % [
+				"their version" if shelf.is_empty() else "the shelved version", res],
+				"Use Their Version" if shelf.is_empty() else "Use Shelved Version", "Go Back"):
 			continue
 		var flag: String = {"combine": "-am", "mine": "-ay", "theirs": "-at"}[mode]
 		var result := await _p4_exec_logged(["resolve", flag, local])
@@ -948,15 +933,13 @@ func _resolve_one(file: Dictionary, position: int, total: int) -> String:
 		if still.is_empty() and outcome in ["combined", "mine", "theirs"]:
 			return outcome
 		if mode == "combine" and outcome == "skipped":
-			await _show_alert(("You and your teammate changed the same lines of '%s', so " +
-					"Perforce can't combine the two versions by itself. Nothing was changed.\n\n" +
-					"Choose which version to keep. To combine them by hand instead, choose " +
-					"\"Decide later\" and use P4V (right-click the file there, \"Resolve " +
+			await _show_alert(("%s can't be merged automatically, because both versions change " +
+					"the same lines. Nothing was changed.\n\nKeep one version, or choose \"Skip for " +
+					"now\" and merge the file in P4V (right-click it and choose \"Resolve " +
 					"Files...\").") % res)
 			can_combine = false
 			continue
-		await _show_alert(("Perforce didn't resolve '%s'. Press \"Log\" in the P4G panel to see " +
-				"what it said.") % res)
+		await _show_alert("Couldn't resolve %s. See the P4Godot log for details." % res)
 		return "failed"
 	return "failed" # unreachable; while-true exits via return
 
@@ -971,22 +954,19 @@ func _get_latest_report(done: Dictionary, after: Dictionary, reload: Dictionary,
 	var written: int = maxi(int(done.adds) + int(done.updates) - clobbered.size(), 0)
 	var parts: Array = []
 	if written > 0:
-		parts.append("downloaded %d file(s)" % written)
+		parts.append("%s downloaded" % _count(written, "file"))
 	if int(done.deletes) > 0:
-		parts.append("removed %d file(s) that were deleted on the server" % done.deletes)
-	var text := "Nothing was downloaded." if parts.is_empty() \
-			else "Get Latest %s." % " and ".join(parts)
+		parts.append("%s removed (deleted on the server)" % _count(int(done.deletes), "file"))
+	if parts.is_empty():
+		parts.append("Nothing was downloaded")
 	var reloaded: Array = reload.reloaded
 	if not reloaded.is_empty():
-		text += " %d file(s) already loaded in the editor %s reloaded." \
-				% [reloaded.size(), "was" if reloaded.size() == 1 else "were"]
+		parts.append("%s reloaded in the editor" % _count(reloaded.size(), "file"))
+	var text := ", ".join(parts) + "."
 	if not reload.orphaned.is_empty():
-		text += ("\n\nCAREFUL: %d deleted file(s) %s still open in the editor:\n\n%s\n\n" +
-				"The file is gone from your project folder but the tab is still there. " +
-				"Close those tabs WITHOUT saving - a save would put the files back and " +
-				"add them to the depot again.") \
-				% [reload.orphaned.size(), "is" if reload.orphaned.size() == 1 else "are",
-				_file_listing(reload.orphaned)]
+		text += ("\n\n%s deleted on the server but still open in the editor:\n\n%s\n\n" +
+				"Close each tab without saving. Saving would put the file back in your project.") \
+				% [_count(reload.orphaned.size(), "file"), _file_listing(reload.orphaned)]
 	# Two refusals, one paragraph: both leave the user's own version on disk and
 	# both end at Reconcile. Only `clobbered` is subtracted from the count
 	# above, because only those came with a record.
@@ -997,40 +977,34 @@ func _get_latest_report(done: Dictionary, after: Dictionary, reload: Dictionary,
 	if not colliding.is_empty():
 		text += _kept_existing_text(colliding)
 	if not to_resolve.is_empty():
-		text += ("\n\n%d file(s) you have checked out were also changed by a teammate, " +
-				"and the two versions have to be combined before you can submit:\n\n%s\n\n" +
-				"P4Godot asks you about each one next. You can also do it later: they are " +
-				"marked \"needs resolve\" in the P4G panel, and right-clicking one offers " +
-				"\"Resolve...\".") % [to_resolve.size(), _file_listing(to_resolve, 30)]
+		text += ("\n\n%s to resolve before you can submit:\n\n%s\n\nTo resolve a file later, " +
+				"right-click it in the P4Godot panel and choose Resolve....") \
+				% [_count(to_resolve.size(), "file"), _file_listing(to_resolve, 30)]
 	if not held.is_empty():
-		text += ("\n\nYour unsaved changes are still in the editor. %s checked out and " +
-				"left as %s, not reloaded:\n\n%s\n\nSave, then right-click each one in the P4G " +
-				"panel and choose \"Resolve...\" to combine your changes with the new version.") \
-				% ["This file is" if held.size() == 1 else "These files are",
-				"it was" if held.size() == 1 else "they were", _file_listing(held)]
+		text += ("\n\n%s checked out and not reloaded. Your unsaved changes are still in the " +
+				"editor:\n\n%s\n\nSave, then right-click the file in the P4Godot panel and choose " +
+				"\"Resolve...\" to merge your changes with the newer version.") \
+				% [_count(held.size(), "file"), _file_listing(held)]
 	if not held_deleted.is_empty():
-		text += ("\n\nA teammate deleted %s on the server while you have unsaved changes " +
-				"in it:\n\n%s\n\nIt's checked out, so your file and your changes are kept. " +
-				"Save, then right-click it in the P4G panel and choose \"Resolve...\" to " +
-				"keep your version or accept the delete.") \
-				% ["this file" if held_deleted.size() == 1 else "these files", _file_listing(held_deleted)]
+		text += ("\n\n%s deleted on the server while you have unsaved changes:\n\n%s\n\nYour " +
+				"version is checked out and was kept. Save, then in P4V " +
+				"right-click the file and choose Resolve Files... to keep it or accept the delete.") \
+				% [_count(held_deleted.size(), "file"), _file_listing(held_deleted)]
 	var late: Array = reload.get("unsaved", [])
 	if not late.is_empty():
-		text += ("\n\nCAREFUL: %d file(s) got a new version while you had unsaved changes " +
-				"in %s:\n\n%s\n\nThe tab wasn't reloaded, so your changes are still there, " +
-				"but the file on disk is now the teammate's version. Saving would replace it " +
-				"with yours. To keep both, copy your changes, close the tab without saving, " +
-				"reopen it and make them again.") \
-				% [late.size(), "it" if late.size() == 1 else "them", _file_listing(late)]
+		text += ("\n\n%s updated but not reloaded, because of unsaved changes:\n\n%s\n\nSaving " +
+				"will overwrite the newer version with yours. To keep both, copy your changes, " +
+				"close the tab without saving, reopen the file and add your changes again.") \
+				% [_count(late.size(), "file"), _file_listing(late)]
 	if int(done.malformed) > 0:
-		text += ("\n\n%d line(s) of Perforce's answer couldn't be read, so this summary " +
-				"may be incomplete. Press \"Get Latest...\" again to check.") % done.malformed
+		text += ("\n\n%s of the server's reply couldn't be read, so this summary may be " +
+				"incomplete. Press Get Latest... again to check.") \
+				% _count(int(done.malformed), "line")
 	if not after.problems.is_empty():
-		text += "\n\nPerforce also said:\n\n%s" % _file_listing(after.problems, 5)
+		text += "\n\nMessages from the Perforce server:\n\n%s" % _file_listing(after.problems, 5)
 	elif exit_code != 0 and clobbered.is_empty():
-		text += ("\n\nPerforce reported a failure but didn't say why (exit code %d). The " +
-				"Log window has the full output. Press \"Get Latest...\" again to see " +
-				"what arrived.") % exit_code
+		text += ("\n\nCouldn't finish Get Latest (exit code %d, no error message). See the " +
+				"P4Godot log for details, then press Get Latest... again.") % exit_code
 	return text
 # ---------------------------------------------------------------------------
 # Changelist create / edit / move
@@ -1038,16 +1012,16 @@ func _get_latest_report(done: Dictionary, after: Dictionary, reload: Dictionary,
 
 func _on_new_changelist_pressed() -> void:
 	var res: Dictionary = await _show_input_dialog("New Changelist",
-			"Description for the new pending changelist:", "", true, "Create")
+			"Description:", "", true, "Create")
 	if not res.ok:
 		return
 	var desc := String(res.text).strip_edges()
 	if desc.is_empty():
-		await _show_alert("A changelist needs a description.")
+		await _show_alert("Enter a description for the changelist.")
 		return
 	var num := await _create_changelist(desc)
 	if num.is_empty():
-		await _show_alert("Could not create the changelist - see the P4 Log.")
+		await _show_alert("Couldn't create the changelist. See the P4Godot log for details.")
 	_request_refresh()
 
 
@@ -1072,17 +1046,19 @@ func _edit_changelist_description(change: String) -> void:
 	var current := await _p4_exec(read_args)
 	var spec_text := "" if current.output.is_empty() else String(current.output[0])
 	if spec_text.is_empty():
-		await _show_alert("Could not read the changelist spec - see the P4 Log.")
+		await _show_alert("Couldn't read the changelist. See the P4Godot log for details.")
 		return
-	var title := "Edit Default Changelist (creates a numbered changelist)" if is_default \
+	var title := "Edit Default Changelist" if is_default \
 			else "Edit Changelist #%s" % change
 	var initial := "" if is_default else _extract_spec_description(spec_text)
-	var res: Dictionary = await _show_input_dialog(title, "Description:", initial, true, "Save")
+	var prompt := "Saving moves all files in the default changelist to a new numbered changelist.\n\nDescription:" \
+			if is_default else "Description:"
+	var res: Dictionary = await _show_input_dialog(title, prompt, initial, true, "Save")
 	if not res.ok:
 		return
 	var new_desc := String(res.text).strip_edges()
 	if new_desc.is_empty():
-		await _show_alert("A changelist needs a description.")
+		await _show_alert("Enter a description for the changelist.")
 		return
 	await _p4_exec_spec(["change", "-i"], _replace_spec_description(spec_text, new_desc))
 	_request_refresh()
@@ -1101,9 +1077,9 @@ func _delete_changelist(change: String) -> void:
 	var result := await _p4_exec_logged(["change", "-d", change])
 	if result.exit_code != 0:
 		var msg := "" if result.output.is_empty() else String(result.output[0]).strip_edges()
-		await _show_alert(("Perforce wouldn't delete changelist #%s:\n\n%s\n\nMost often " +
-				"it still has files in it, or shelved files - move them to another changelist, " +
-				"submit them, or delete the shelf first.") % [change, msg])
+		await _show_alert(("Couldn't delete changelist #%s:\n\n%s\n\nA changelist can't be deleted " +
+				"while it has files or shelved files. Move, submit or delete them first.") \
+				% [change, msg])
 	_request_refresh()
 
 
@@ -1113,16 +1089,16 @@ func _move_file_to_changelist(res_path: String, change: String) -> void:
 	var target := change
 	if target == "__new__":
 		var res: Dictionary = await _show_input_dialog("New Changelist",
-				"Description for the changelist to move the file into:", "", true, "Create & Move")
+				"Description:", "", true, "Create and Move")
 		if not res.ok:
 			return
 		var desc := String(res.text).strip_edges()
 		if desc.is_empty():
-			await _show_alert("A changelist needs a description.")
+			await _show_alert("Enter a description for the changelist.")
 			return
 		target = await _create_changelist(desc)
 		if target.is_empty():
-			await _show_alert("Could not create the changelist - see the P4 Log.")
+			await _show_alert("Couldn't create the changelist. See the P4Godot log for details.")
 			return
 	await _p4_exec_logged(["reopen", "-c", target, ProjectSettings.globalize_path(res_path)])
 	_request_refresh()
@@ -1244,16 +1220,13 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 		for depot: String in behind.slice(0, 12):
 			lines.append("    " + String(labels.get(depot, depot)))
 		if behind.size() > 12:
-			lines.append("    ...and %d more" % (behind.size() - 12))
-		var go: bool = await _show_confirm_dialog(("Perforce won't take this submit yet. %s " +
-				"changed on the server after you downloaded %s:\n\n%s\n\nA teammate submitted " +
-				"a newer version first, so their changes and yours have to be combined before " +
-				"yours can go in. Nothing was sent.\n\nCombine them now? P4Godot fetches their " +
-				"version and asks you about each file. Afterwards, check your project still " +
-				"works and submit again.") % [
-				"This file" if behind.size() == 1 else "These %d files" % behind.size(),
-				"it" if behind.size() == 1 else "them", "\n".join(lines)],
-				"Combine Now", "Not Now")
+			lines.append("    ... and %d more" % (behind.size() - 12))
+		var go: bool = await _show_confirm_dialog(("Can't submit until %s %s resolved:\n\n%s\n\n" +
+				"Nothing was submitted. \"Resolve\" gets the newer version from the server " +
+				"and asks what to keep for each file. Submit again afterwards.") % [
+				_count(behind.size(), "file"), "is" if behind.size() == 1 else "are",
+				"\n".join(lines)],
+				"Resolve", "Not Now")
 		if not go:
 			return
 		# The sync is what brings their version in and schedules the merge;
@@ -1273,12 +1246,12 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 		# preset_desc exists for the live submit selftest (no input dialog).
 		var input: Dictionary = {"ok": true, "text": preset_desc} if not preset_desc.is_empty() \
 				else await _show_input_dialog("Submit Default Changelist",
-				"Description for this submission:", "", true, "Continue")
+				"Description:", "", true, "Continue")
 		if not input.ok:
 			return
 		desc = String(input.text).strip_edges()
 		if desc.is_empty():
-			await _show_alert("A submission needs a description.")
+			await _show_alert("Enter a description for the changelist.")
 			return
 	else:
 		var spec := await _p4_exec(["change", "-o", change])
@@ -1290,7 +1263,7 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 	for i in range(shown):
 		file_lines.append("    %s  (%s)" % [_tree_label(String(files[i].label)), files[i].action])
 	if files.size() > shown:
-		file_lines.append("    ...and %d more" % (files.size() - shown))
+		file_lines.append("    ... and %d more" % (files.size() - shown))
 	var label := "the default changelist" if change == "default" else "changelist #%s" % change
 	# Perforce refuses to submit a changelist that has a shelf ("has shelved
 	# files -- cannot submit"), so the shelf goes first - said up front, since
@@ -1304,17 +1277,16 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 		for sf: Dictionary in shelf_files:
 			if not submitting.has(String(sf.depot)):
 				shelf_only.append(String(sf.depot))
-	var shelf_note := "" if shelf_count == 0 else ("\n\nThis changelist also has %d shelved " +
-			"file%s. Perforce won't submit it while the shelf exists, so the shelf is deleted " +
-			"first; anyone reviewing it loses access.") % [shelf_count, "" if shelf_count == 1 else "s"]
+	var shelf_note := "" if shelf_count == 0 else ("\n\n%s in this changelist will " +
+			"be deleted first, because a changelist can't be submitted while it has shelved " +
+			"files. Anyone reviewing them will lose access.") % _count(shelf_count, "shelved file")
 	if not shelf_only.is_empty():
-		shelf_note += ("\n\nThese shelved files aren't part of this submit, and the shelf is their " +
-				"only copy - unshelve them first to keep them:\n%s") % _file_listing(shelf_only)
+		shelf_note += ("\n\nThese shelved files aren't part of this submit and will be lost. To " +
+				"keep them, cancel and unshelve them first:\n%s") % _file_listing(shelf_only)
 	var proceed: bool = await _show_confirm_dialog(
-			("Submit %s to Perforce?\n\nDescription:\n%s\n\nFiles (%d):\n%s\n\n" +
-			"This is permanent and visible to your whole team.%s")
+			"Submit %s?\n\nDescription:\n%s\n\nFiles (%d):\n%s\n\nYour whole team will get these changes.%s"
 			% [label, desc, files.size(), "\n".join(file_lines), shelf_note],
-			"Submit to Perforce", "Cancel")
+			"Submit", "Cancel")
 	if not proceed:
 		_log("Submit cancelled.")
 		return
@@ -1323,8 +1295,8 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 	if shelf_count > 0:
 		var dropped := await _p4_exec_logged(["shelve", "-d", "-c", change])
 		if not (await _read_shelves([change])).get(change, []).is_empty():
-			await _show_alert(("Perforce wouldn't delete the shelf of changelist #%s, so it can't " +
-					"be submitted. Nothing was sent. Perforce said:\n\n%s") % [change,
+			await _show_alert(("Can't submit changelist #%s, because its shelved files couldn't be " +
+					"deleted. Nothing was submitted.\n\n%s") % [change,
 					"" if dropped.output.is_empty() else String(dropped.output[0]).strip_edges()])
 			_request_refresh()
 			return
@@ -1344,14 +1316,14 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 		number = _created_change_in(made)
 		if number.is_empty():
 			var why := "" if made.output.is_empty() else String(made.output[0]).strip_edges()
-			await _show_alert(("Perforce couldn't get your files ready to submit:\n\n%s\n\n" +
-					"Nothing was sent. Press Refresh in the P4G panel to see where your files " +
-					"are - normally still in the default changelist.") % why)
+			await _show_alert(("Couldn't create a changelist for the submit. Nothing was " +
+					"submitted.\n\n%s\n\nYour files are normally still in the default changelist. " +
+					"Press Refresh in the P4Godot panel to check.") % why)
 			_request_refresh()
 			return
 
 	var tracker := _submit_tracker(files)
-	_progress_begin("P4Godot - Submit", "Submitting changelist %s" % number, tracker)
+	_progress_begin("P4Godot - Submit", "Submitting changelist #%s" % number, tracker)
 	var result: Dictionary = await _p4_exec_streamed(["submit", "-c", number], tracker)
 	var cancelled: bool = bool(result.get("cancelled", false))
 	# What p4 printed and how it exited are not the outcome. A submit whose
@@ -1364,8 +1336,8 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 	if final.is_empty():
 		var lost: bool = cancelled or _submit_connection_lost(result)
 		if lost:
-			_log("The submit didn't end with a clear answer - asking the server what became of it...")
-			_progress_note("Asking the server what became of the submit...")
+			_log("The submit ended without a result. Checking its status on the server...")
+			_progress_note("Checking the submit's status on the server...")
 		# A file that was part-way up when p4 stopped never fully arrived, so
 		# the server cannot go on to commit this changelist: if it reads as
 		# pending, it was not submitted, and that can be said within seconds.
@@ -1387,15 +1359,15 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 		# The server said "submitted" and then something failed - a check that
 		# runs after the submit, say. The files are in; the complaint still
 		# has to reach the user.
-		await _show_alert(("Your files were submitted as change %s, but Perforce reported a " +
-				"problem afterwards:\n\n%s") % [final, said])
+		await _show_alert(("Your files were submitted as changelist #%s, but an error was " +
+				"reported afterwards:\n\n%s") % [final, said])
 	else:
 		tracker.finish()
 		_progress_end()
 
 	_last_submit_outcome = outcome
 	if outcome == "submitted":
-		_log("Submit complete." if final.is_empty() else "Submitted as change %s." % final)
+		_log("Submitted." if final.is_empty() else "Submitted changelist #%s." % final)
 		var moved := _transfer_summary(tracker)
 		if not moved.is_empty():
 			_log("  " + moved)
@@ -1406,12 +1378,11 @@ func _submit_changelist(change: String, files: Array, preset_desc: String = "") 
 		for f in files:
 			_pending_save_checkout.erase(f.label)
 	else:
-		_log("Submit of changelist %s: %s." % [number,
-				"not submitted" if outcome == "not_submitted" else "outcome unknown"])
+		_log(("Changelist #%s wasn't submitted." if outcome == "not_submitted"
+				else "Couldn't confirm whether changelist #%s was submitted.") % number)
 		if shelf_count > 0:
-			await _show_alert(("The shelf of changelist #%s was deleted before the submit, so " +
-					"it no longer exists. Whatever is still checked out in it can be shelved again " +
-					"if anyone needs to review it.") % change)
+			await _show_alert(("The shelved files in changelist #%s were deleted before the submit. " +
+					"If someone still needs to review the changes, shelve the files again.") % change)
 	_request_refresh()
 
 
@@ -1616,45 +1587,32 @@ func _submit_outcome_text(outcome: String, number: String, final: String, said: 
 	match outcome:
 		"submitted":
 			if cancelled:
-				return ("Too late to cancel: your files were submitted as change %s.\n\n" +
-						"The server had already received them when the submit was stopped, " +
-						"and it finished the job. P4Godot checked with the server afterwards.") \
+				return "Too late to cancel. Your files were submitted as changelist #%s." \
 						% (final if not final.is_empty() else number)
-			return ("Your files were submitted as change %s.\n\nThe server's answer didn't " +
-					"reach Godot, so P4Godot asked it afterwards - the submit went through.") \
+			return ("Your files were submitted as changelist #%s.\n\nThe submit ended without a " +
+					"result, but the server confirms that it went through.") \
 					% (final if not final.is_empty() else number)
 		"not_submitted":
 			if cancelled:
-				return ("Submit cancelled.\n\nP4Godot checked with the server afterwards: " +
-						"nothing was submitted, and your work is untouched. Your files are in " +
-						"changelist %s in the P4G panel - submit it from there when you're " +
-						"ready.") % number
+				return ("Submit cancelled. Nothing was submitted.\n\nYour files are unchanged, in " +
+						"changelist #%s.") % number
 			if connection_lost:
-				return ("The connection to the Perforce server dropped before your files " +
-						"were submitted:\n\n%s\n\nP4Godot checked with the server afterwards: " +
-						"nothing was sent, and your work is untouched. Your files are in " +
-						"changelist %s in the P4G panel - submit it again from there.") \
+				return ("The submit was interrupted. Nothing was submitted.\n\n%s\n\nYour files are " +
+						"unchanged, in changelist #%s. Submit that changelist to try again.") \
 						% [said, number]
-			return ("Perforce didn't accept your files:\n\n%s\n\nNothing was sent, and your " +
-					"work is untouched. The usual cause is that a teammate changed one of the " +
-					"same files first, so you need their version before you can send yours: " +
-					"right-click the file in the P4G panel and choose \"Get Latest Version\", then " +
-					"right-click it again and choose \"Resolve...\" to combine their changes " +
-					"with yours, and submit again.\n\nYour files are in changelist %s in the P4G panel, with " +
-					"your description. Submit it from there once the problem is sorted out.") \
-					% [said, number]
+			return ("Couldn't submit changelist #%s. Nothing was submitted.\n\n%s\n\nYour files are " +
+					"unchanged. If a file has a newer version on the server, right-click it in the " +
+					"P4Godot panel and choose Get Latest Version, then Resolve.... Then submit " +
+					"the changelist again.") % [number, said]
 	# The panel is only evidence once it is showing real data again: with the
 	# server unreachable it lists nothing, and "changelist gone" would then
 	# read as "submitted" when nothing was asked.
-	return ("P4Godot can't tell whether your files were submitted.\n\n%s\n\nThe submit " +
-			"didn't finish cleanly, and when P4Godot asked the server afterwards it got no " +
-			"clear answer - the server couldn't be reached, or was still working on it.\n\n" +
-			"Don't submit again yet. Wait a minute and press Refresh in the P4G panel. An " +
-			"empty panel only means the server still isn't answering, so wait until your " +
-			"checked-out files are listed again. Then: if changelist %s is listed, it was " +
-			"not submitted - submit it again. If it isn't, the submit went through. " +
-			"(`p4 describe -s %s` in a terminal answers the same question.)") \
-			% [said, number, number]
+	return ("P4Godot can't tell whether your files were submitted. Don't submit again yet." +
+			"\n\n%s\n\nWait a minute, then press Refresh in the P4Godot panel. If changelist #%s is " +
+			"listed, it wasn't submitted, so submit it again. If other files are listed but that " +
+			"changelist isn't, it was submitted.\n\nAn empty panel can mean the server isn't " +
+			"responding. To check the changelist directly, run this in a terminal:\n" +
+			"    p4 describe -s %s") % [said, number, number]
 
 
 ## Depot paths of the opened files in `fstat` records that the server would
@@ -1717,19 +1675,18 @@ func _sync_path(res_path: String, revision: String = "") -> bool:
 	_request_refresh()
 	var which := "the newer version" if revision.is_empty() else "revision #%s" % revision.get_slice("#", 1)
 	if not notes.existing.is_empty():
-		await _show_alert("Perforce didn't download '%s'.%s" % [res_path,
+		await _show_alert("Couldn't download %s.%s" % [res_path,
 				_kept_existing_text(notes.existing)])
 		return false
 	var refused: Array = notes.modified + notes.clobbered
 	if not refused.is_empty():
-		var next_step := ("Check it out (right-click it in the FileSystem dock and choose " +
-				"\"P4 > Check Out\"), then sync it again - Perforce will then ask you to combine " +
-				"the two versions.") if revision.is_empty() else ("To go back to the older " +
-				"version, first throw your change away (right-click the file and choose " +
-				"\"P4 > Revert...\"), or check it out and submit it.")
-		await _show_alert(("Perforce didn't download %s of '%s'.\n\nThe file " +
-				"is changed on your disk but not checked out, so Perforce left your version " +
-				"alone instead of throwing it away. %s") % [which, res_path, next_step])
+		var next_step := ("To merge your changes with it, right-click the file in the " +
+				"FileSystem dock, choose P4 > Check Out, then get the latest version again.") \
+				if revision.is_empty() else ("To get this revision, first revert your changes " +
+				"(right-click the file and choose P4 > Revert...), or check out the file and " +
+				"submit them.")
+		await _show_alert(("Couldn't download %s of %s, because the file has changes but isn't " +
+				"checked out. Your version was kept.\n\n%s") % [which, res_path, next_step])
 		return false
 	# Only a sync that rewrote the file changes anything the editor shows ("up
 	# to date", or an opened file getting a resolve scheduled, doesn't).
@@ -1741,21 +1698,19 @@ func _sync_path(res_path: String, revision: String = "") -> bool:
 		# opened at a later revision - not changed", exit 0).
 		if not revision.is_empty() and not _shutting_down:
 			var said: Array = notes.problems
-			await _show_alert("Perforce didn't download %s of '%s'.%s" % [which, res_path,
-					("\n\nIt said:\n    " + "\n    ".join(said)) if not said.is_empty()
-					else " Press \"Log\" in the P4G panel to see what it said."])
+			await _show_alert("Couldn't download %s of %s.%s" % [which, res_path,
+					("\n\n    " + "\n    ".join(said)) if not said.is_empty()
+					else " See the P4Godot log for details."])
 		return false
 	EditorInterface.get_resource_filesystem().scan()
 	if not _is_open_in_editor(res_path):
 		return true
-	var reload: bool = await _show_confirm_dialog(("Godot just downloaded %s of " +
-			"'%s' from the server, and the file is open in the editor.\n\nShow the " +
-			"downloaded version? Anything you changed but didn't save is lost.\n\nIf you " +
-			"keep what's in the editor instead, saving it later overwrites the version " +
-			"you just downloaded.") % [which, res_path],
-			"Show Downloaded Version", "Keep Editor Version")
+	var reload: bool = await _show_confirm_dialog(("Reload %s to show %s? Unsaved changes in the " +
+			"editor will be lost.\n\nIf you keep the editor version, saving it will overwrite " +
+			"the downloaded version.") % [res_path, which],
+			"Reload", "Keep Editor Version")
 	if reload:
 		await _reload_path(res_path)
 	else:
-		_log("Kept the editor's version of '%s' - saving it would overwrite the synced revision." % res_path)
+		_log("Kept the editor version of %s. Saving it will overwrite the downloaded version." % res_path)
 	return true

@@ -106,14 +106,14 @@ func cancel() -> void:
 func run() -> String:
 	var platform := this_platform()
 	if platform.is_empty():
-		return "Perforce has no p4 download for this kind of computer."
+		return "There's no p4 download for this type of computer."
 	var folder_url := base_url.path_join(platform.folder)
 	var sums := await _fetch(folder_url.path_join("SHA256SUMS"), "")
 	if not sums.error.is_empty():
 		return sums.error
 	var expected := checksum_in((sums.body as PackedByteArray).get_string_from_utf8(), platform.file)
 	if expected.is_empty():
-		return "Perforce's list of checksums has no entry for p4, so the download couldn't be checked."
+		return "Perforce's checksum list has no entry for p4, so it wasn't downloaded."
 
 	if DirAccess.make_dir_recursive_absolute(install_path.get_base_dir()) != OK:
 		return "Couldn't create the folder %s." % install_path.get_base_dir()
@@ -141,11 +141,11 @@ static func drop_stale_parts(path: String, older_than_sec: int) -> void:
 
 func _check_and_place(part: String, expected: String) -> String:
 	if FileAccess.get_sha256(part) != expected:
-		return "The download didn't match Perforce's checksum, so it was thrown away."
+		return "The download didn't match Perforce's checksum and was deleted."
 	if OS.get_name() == "macOS" and not signed_by_perforce(part):
-		return "The download isn't signed by Perforce, so it was thrown away."
+		return "The download isn't signed by Perforce and was deleted."
 	if OS.get_name() != "Windows" and FileAccess.set_unix_permissions(part, 0x1ed) != OK: # rwxr-xr-x
-		return "Couldn't mark the downloaded p4 as a program."
+		return "Couldn't make the downloaded p4 executable."
 	# Windows won't rename over an existing file.
 	if FileAccess.file_exists(install_path):
 		DirAccess.remove_absolute(install_path)
@@ -199,17 +199,17 @@ func _fetch(url: String, to_file: String) -> Dictionary:
 			last_bytes = received
 			last_news = Time.get_ticks_msec()
 		elif Time.get_ticks_msec() - last_news > STALL_MSEC:
-			error = "The download from %s stopped responding." % _host_of(url)
+			error = "%s stopped responding during the download." % _host_of(url)
 	if _cancelled:
 		error = CANCELLED
 	if error.is_empty():
 		if answer[0] == HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN \
 				or answer[0] == HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR:
-			error = "Couldn't write to %s. Is the disk full?" % to_file.get_base_dir()
+			error = "Couldn't write to %s. Check that the disk isn't full." % to_file.get_base_dir()
 		elif answer[0] != HTTPRequest.RESULT_SUCCESS:
 			error = "Couldn't download from %s. Check your internet connection." % _host_of(url)
 		elif answer[1] != 200:
-			error = "%s answered with error %d." % [_host_of(url), answer[1]]
+			error = "%s returned error %d." % [_host_of(url), answer[1]]
 	var body: PackedByteArray = answer[2] if error.is_empty() else PackedByteArray()
 	_request.cancel_request() # closes the file, so it can be moved or deleted
 	_request.queue_free()

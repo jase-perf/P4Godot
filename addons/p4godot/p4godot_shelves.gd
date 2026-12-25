@@ -109,14 +109,12 @@ static func _unshelve_refusal(depot: String, local: String, lines: PackedStringA
 		elif not line.contains("unshelved, opened for") and said.is_empty():
 			said = line
 	if said.contains("can't edit exclusive file already opened"):
-		return ("Only one person at a time can have this file checked out (it's an exclusive " +
-				"+l file), and %s has it now.") % (holder if not holder.is_empty() else "someone else")
+		return "This exclusive (+l) file is checked out by %s." % (holder if not holder.is_empty() else "someone else")
 	if said.contains("Can't clobber writable file"):
-		return ("The file on your computer is writable but isn't checked out, so Perforce won't " +
-				"overwrite it - it may hold changes nobody told Perforce about. Check it out or " +
-				"reconcile it first, then unshelve again.")
+		return ("Your version is writable but isn't checked out, so it may have changes that would " +
+				"be lost. Check it out or reconcile it, then unshelve again.")
 	if said.is_empty():
-		return "Perforce didn't open it and didn't say why. Press \"Log\" in the P4G panel to see its output."
+		return "No reason was given. See the P4Godot log for details."
 	return said
 
 
@@ -130,13 +128,13 @@ static func _shelf_file_actions(file: Dictionary, mapped: bool, local_exists: bo
 	var workspace := {"ok": true, "reason": ""}
 	var file_name := String(file.depot).get_file()
 	if SHELF_NO_CONTENT.has(String(file.action)):
-		var why := "The shelf deletes '%s' (%s), so there's no shelved file to compare." % [file_name, file.action]
+		var why := "The shelved change deletes %s, so there's nothing to compare." % file_name
 		base = {"ok": false, "reason": why}
 		workspace = {"ok": false, "reason": why}
 	elif not mapped:
-		workspace = {"ok": false, "reason": "'%s' isn't part of your workspace, so there's no file on your computer to compare." % file_name}
+		workspace = {"ok": false, "reason": "%s isn't part of your workspace." % file_name}
 	elif not local_exists:
-		workspace = {"ok": false, "reason": "'%s' isn't on your computer, so there's nothing to compare. Diff vs Base shows the whole shelved file." % file_name}
+		workspace = {"ok": false, "reason": "%s is missing from your workspace. Use Diff vs Base to see the shelved version." % file_name}
 	return {"base": base, "workspace": workspace}
 
 
@@ -225,7 +223,7 @@ func _shelve_changelist(change: String, revert_after: bool, preset_desc: String 
 		return ""
 	var files: Array = await _submit_file_list(change, _changelist_from_model(change).get("files", []))
 	if files.is_empty():
-		await _show_alert("There's nothing open in this changelist to shelve.")
+		await _show_alert("This changelist has no files to shelve.")
 		return ""
 	var existing: Array = []
 	if change != "default":
@@ -238,24 +236,20 @@ func _shelve_changelist(change: String, revert_after: bool, preset_desc: String 
 	var what := "changelist #%s" % change if change != "default" else "the default changelist"
 	var text := ""
 	if existing.is_empty():
-		text = "Shelve the %d file%s in %s?\n\n%s\nA shelf puts copies of your files on the server " % [
-				files.size(), "" if files.size() == 1 else "s", what, _file_listing(labels)] + \
-				"without submitting them, so a teammate can review them or you can pick them up later."
+		text = "Shelve %s in %s?\n\n%s" % [_count(files.size(), "file"), what, _file_listing(labels)]
 	else:
-		text = ("Update the shelf of %s?\n\nThe shelf becomes exactly these %d file%s, as they are " +
-				"on disk now:\n\n%s\n\nA shelved file that is no longer open here leaves the shelf.") % [
-				what, files.size(), "" if files.size() == 1 else "s", _file_listing(labels)]
+		text = ("Update the shelved files in %s?\n\n%s will be shelved, replacing any earlier " +
+				"shelved versions:\n\n%s\n\nAny other shelved files in this changelist will be deleted.") % [
+				what, _count(files.size(), "file"), _file_listing(labels)]
 	if change == "default":
-		text += "\n\nPerforce only shelves numbered changelists, so these files move to a new one first."
+		text += "\n\nThe files will be moved to a new numbered changelist."
 	if revert_after:
-		text += ("\n\nAfterwards the files are reverted: your workspace goes back to the server's " +
-				"versions, and files you added are removed from disk. Unshelve brings everything back.")
+		text += ("\n\nThe files will then be reverted, and files marked for add will be deleted from " +
+				"your workspace. Unshelve the files to get your changes back.")
 	if not in_editor.is_empty():
-		text += ("\n\nOpen in Godot:\n%s\nThe shelf takes what is saved on disk, so save first if " +
-				"these have changes you want in it.") % _file_listing(in_editor)
-		if revert_after:
-			text += " Reverting reloads them, and anything unsaved in them is lost."
-	var ok_text := "Shelve and Revert" if revert_after else ("Shelve" if existing.is_empty() else "Update Shelf")
+		text += ("\n\nThese files are open in Godot. Unsaved changes won't be shelved%s:\n%s") % [
+				" and will be lost" if revert_after else "", _file_listing(in_editor)]
+	var ok_text := "Shelve and Revert" if revert_after else ("Shelve" if existing.is_empty() else "Update")
 	if not await _show_confirm_dialog(text, ok_text, "Cancel"):
 		return ""
 
@@ -264,19 +258,19 @@ func _shelve_changelist(change: String, revert_after: bool, preset_desc: String 
 		var desc := preset_desc
 		if desc.is_empty():
 			var input: Dictionary = await _show_input_dialog("Shelve Default Changelist",
-					"Description for the new changelist the shelf goes in:", "", true, "Shelve")
+					"Description for the new changelist:", "", true, "Shelve")
 			if not input.ok:
 				return ""
 			desc = String(input.text).strip_edges()
 		if desc.is_empty():
-			await _show_alert("A changelist needs a description.")
+			await _show_alert("Enter a description for the changelist. No files were shelved.")
 			return ""
 		var spec := "Change: new\n\nDescription:\n" + _indent_spec_text(desc) + "\nFiles:\n"
 		for f in files:
 			spec += "\t%s\n" % f.depot_path
 		number = _created_change_in(await _p4_exec_spec(["change", "-i"], spec))
 		if number.is_empty():
-			await _show_alert("Perforce couldn't make a changelist for the shelf. Nothing was shelved. Press \"Log\" in the P4G panel to see what it said.")
+			await _show_alert("Couldn't create a changelist. No files were shelved. See the P4Godot log for details.")
 			_request_refresh()
 			return ""
 
@@ -292,9 +286,9 @@ func _shelve_changelist(change: String, revert_after: bool, preset_desc: String 
 	# shelf as it was (measured): the same files with the same actions, which
 	# the membership check below can't tell from a new one.
 	if int(result.exit_code) != 0 or not said.contains("files shelved"):
-		await _show_alert(("Perforce didn't shelve changelist #%s%s. Perforce said:\n\n%s") % [number,
-				"" if existing.is_empty() else "; its shelf is as it was before" + \
-				(", and nothing was reverted" if revert_after else ""), said])
+		await _show_alert("Couldn't shelve changelist #%s.%s%s\n\n%s" % [number,
+				"" if existing.is_empty() else " The files shelved earlier haven't changed.",
+				" No files were reverted." if revert_after else "", said])
 		_request_refresh()
 		return ""
 	# Then the shelf on the server: every file open in the changelist must be
@@ -307,8 +301,9 @@ func _shelve_changelist(change: String, revert_after: bool, preset_desc: String 
 		if String(shelved.get(String(f.depot_path), {}).get("action", "")) != String(f.action):
 			missing.append(String(f.label))
 	if not missing.is_empty():
-		await _show_alert(("Perforce didn't shelve everything in changelist #%s. Not in the shelf:" +
-				"\n\n%s\nNothing was reverted. Perforce said:\n\n%s") % [number, _file_listing(missing), said])
+		await _show_alert(("Couldn't shelve %s in changelist #%s:\n\n%s\n\n%s" +
+				"See the P4Godot log for details.") % [_count(missing.size(), "file"), number,
+				_file_listing(missing), "No files were reverted. " if revert_after else ""])
 		_request_refresh()
 		return ""
 	# Reverting throws the files on disk away, so before that the shelf has to
@@ -316,12 +311,12 @@ func _shelve_changelist(change: String, revert_after: bool, preset_desc: String 
 	if revert_after:
 		var stale: Array = await _shelf_differs_from_disk(number, files, shelved)
 		if not stale.is_empty():
-			await _show_alert(("These files in changelist #%s are different on disk from the shelf, " +
-					"so nothing was reverted:\n\n%s\nShelve again to include the changes.") % [number,
+			await _show_alert(("The files in changelist #%s were shelved but not reverted. These files " +
+					"don't match their shelved versions:\n\n%s\n\nShelve again to include the latest changes.") % [number,
 					_file_listing(stale)])
 			_request_refresh()
 			return ""
-	_log("Shelved %d file%s in changelist #%s." % [files.size(), "" if files.size() == 1 else "s", number])
+	_log("Shelved %s in changelist #%s." % [_count(files.size(), "file"), number])
 
 	if revert_after:
 		var depots: Array = files.map(func(f: Dictionary) -> String: return String(f.depot_path))
@@ -344,14 +339,14 @@ func _shelve_changelist(change: String, revert_after: bool, preset_desc: String 
 		var still: Array = (await _opened_in_change(number)).keys().filter(func(d: String) -> bool:
 			return depots.has(d))
 		if not still.is_empty():
-			await _show_alert(("The files are shelved in changelist #%s, but %d of them are still " +
-					"checked out:\n\n%s\nPress \"Log\" in the P4G panel to see what Perforce said.") \
-					% [number, still.size(), _file_listing(still)])
+			await _show_alert(("The files in changelist #%s were shelved, but %s couldn't be " +
+					"reverted:\n\n%s\n\nSee the P4Godot log for details.") \
+					% [number, _count(still.size(), "file"), _file_listing(still)])
 		elif not reload.orphaned.is_empty():
-			await _show_alert(("Shelved and reverted. These are still open in Godot but no longer on " +
-					"disk - they were added or moved in the changelist. Close them without saving; " +
-					"unshelving brings them back:\n\n%s") % _file_listing(reload.orphaned))
-		_log("Reverted the shelved files; unshelve changelist #%s to bring them back." % number)
+			await _show_alert(("The files were shelved and reverted. These files were deleted from your " +
+					"workspace but are still open in Godot:\n\n%s\n\nClose them without saving. " +
+					"Unshelve them to get them back.") % _file_listing(reload.orphaned))
+		_log("Reverted %s shelved in changelist #%s." % [_count(depots.size() - still.size(), "file"), number])
 	_request_refresh()
 	return number
 
@@ -395,10 +390,10 @@ func _delete_shelf(change: String, depots: Array = []) -> bool:
 		_request_refresh()
 		return false
 	var names: Array = depots if not depots.is_empty() else shelf.map(func(f: Dictionary) -> String: return String(f.depot))
-	var text := ("Delete %s from the shelf of changelist #%s?\n\n%s\nAnyone reviewing it loses " +
-			"these files. Your checked-out files aren't touched.") % [
-			"this file" if names.size() == 1 else "these %d files" % names.size(), change, _file_listing(names)]
-	if not await _show_confirm_dialog(text, "Delete Shelved Files", "Cancel"):
+	var text := ("Delete %s from changelist #%s?\n\n%s\n\nDeleted shelved files can't be " +
+			"recovered. Files in your workspace won't change.") % [
+			_count(names.size(), "shelved file"), change, _file_listing(names)]
+	if not await _show_confirm_dialog(text, "Delete", "Cancel"):
 		return false
 	var args: PackedStringArray = ["shelve", "-d", "-c", change]
 	for d in depots:
@@ -411,7 +406,7 @@ func _delete_shelf(change: String, depots: Array = []) -> bool:
 			gone = false
 	if not gone:
 		var said := "" if result.output.is_empty() else String(result.output[0]).strip_edges()
-		await _show_alert("Perforce didn't delete the shelved files of changelist #%s:\n\n%s" % [change, said])
+		await _show_alert("Couldn't delete shelved files from changelist #%s.\n\n%s" % [change, said])
 	_request_refresh()
 	return gone
 
@@ -445,8 +440,8 @@ func _unshelve(shelf: Dictionary, depots: Array = [], target: String = "") -> Di
 		if String(f.get("local", "")).is_empty():
 			unmapped.append(String(f.depot))
 	if unmapped.size() == files.size():
-		await _show_alert(("None of the files shelved in changelist #%s are part of your workspace, " +
-				"so there's nowhere to unshelve them:\n\n%s") % [source, _file_listing(unmapped)])
+		await _show_alert(("Can't unshelve these files from changelist #%s because they aren't part of " +
+				"your workspace:\n\n%s") % [source, _file_listing(unmapped)])
 		return {}
 	var wanted: Array = []
 	var local_of := {}
@@ -471,22 +466,21 @@ func _unshelve(shelf: Dictionary, depots: Array = [], target: String = "") -> Di
 		return not was_in.has(d)).map(func(d: String) -> String: return _local_to_res(String(local_of[d]))))
 
 	var first_line := String(shelf.desc).get_slice("\n", 0).strip_edges()
-	var text := ("Unshelve %d file%s from changelist #%s by %s?\n\n\"%s\"\n\n%s\nFiles you have " +
-			"checked out keep your edits, and Perforce asks you to combine them with the shelved " +
-			"version. Other files on your computer are replaced with the shelved versions; " +
-			"reverting them puts yours back.") % [files.size(), "" if files.size() == 1 else "s",
+	var text := ("Unshelve %s from changelist #%s by %s?\n\n\"%s\"\n\n%s\n\nFiles you have " +
+			"checked out will keep your changes and need to be resolved. Other files will be " +
+			"replaced with the shelved versions.") % [_count(files.size(), "file"),
 			source, shelf.user, first_line, _file_listing(labels)]
 	if deletes > 0:
-		text += "\n\nThe shelf deletes %d of these; they are removed from your computer." % deletes
+		text += "\n\n%s will be deleted from your workspace." % _count(deletes, "file")
 	if not replaced_open.is_empty():
-		text += ("\n\nOpen in Godot and not checked out, so they are replaced and reloaded - " +
-				"anything unsaved in them is lost:\n%s") % _file_listing(replaced_open)
+		text += ("\n\nThese files are open in Godot and will be reloaded. Unsaved changes to " +
+				"them will be lost:\n%s") % _file_listing(replaced_open)
 	var number := target
 	if number.is_empty():
 		var choices: Array = [{"change": "__new__", "label": "New changelist: Review of #%s" % source}]
 		choices.append_array(await _pending_changelist_choices())
 		var picked: Dictionary = await _show_checkout_target_dialog(text, "Unshelve", "Cancel",
-				choices, "Unshelve", "Unshelve into:")
+				choices, "Unshelve Files", "Unshelve into:")
 		if not picked.ok:
 			return {}
 		number = String(picked.change)
@@ -496,7 +490,7 @@ func _unshelve(shelf: Dictionary, depots: Array = [], target: String = "") -> Di
 	if number == "__new__":
 		number = await _create_changelist("Review of #%s by %s: %s" % [source, shelf.user, first_line])
 		if number.is_empty():
-			await _show_alert("Perforce couldn't make a changelist to unshelve into. Nothing was unshelved. Press \"Log\" in the P4G panel to see what it said.")
+			await _show_alert("Couldn't create a changelist. No files were unshelved. See the P4Godot log for details.")
 			return {}
 		made_new = true
 
@@ -514,7 +508,7 @@ func _unshelve(shelf: Dictionary, depots: Array = [], target: String = "") -> Di
 	report["moved"] = report.opened.filter(func(d: String) -> bool:
 		return was_in.has(d) and String(was_in[d]) != number)
 	for d in unmapped:
-		report.refused.append({"depot": d, "why": "It isn't part of your workspace."})
+		report.refused.append({"depot": d, "why": "This file isn't part of your workspace."})
 	if made_new and report.opened.is_empty():
 		await _p4_exec(["change", "-d", number]) # don't leave an empty review changelist behind
 		report.change = ""
@@ -538,9 +532,9 @@ func _unshelve(shelf: Dictionary, depots: Array = [], target: String = "") -> Di
 	for d in report.resolve:
 		var res := _local_to_res(String(local_of.get(d, "")))
 		waiting.append(res if not res.is_empty() else String(local_of.get(d, d)))
-	if not waiting.is_empty() and await _show_confirm_dialog(("%d unshelved file%s also had " +
-			"your own edits. Combine the two versions now?") % [waiting.size(),
-			"" if waiting.size() == 1 else "s"], "Combine Now", "Later"):
+	if not waiting.is_empty() and await _show_confirm_dialog(("Resolve %s now? You can't " +
+			"submit until your changes and the shelved versions are resolved.") % _count(waiting.size(), "file"),
+			"Resolve", "Not Now"):
 		await _resolve_flow(waiting)
 	return report
 
@@ -553,23 +547,22 @@ func _unshelve_summary(report: Dictionary, source: String, local_of: Dictionary)
 		return res if not res.is_empty() else d
 	var parts: Array = []
 	if report.opened.is_empty():
-		parts.append("Nothing from changelist #%s was unshelved." % source)
+		parts.append("No files were unshelved from changelist #%s." % source)
 	else:
 		var where := "the default changelist" if report.change == "default" else "changelist #%s" % report.change
-		parts.append("Unshelved %d file%s from changelist #%s into %s." % [report.opened.size(),
-				"" if report.opened.size() == 1 else "s", source, where])
+		parts.append("Unshelved %s from changelist #%s into %s." % [
+				_count(report.opened.size(), "file"), source, where])
 	if not report.get("moved", []).is_empty():
-		parts.append(("These were checked out in another of your changelists, and Perforce moved " +
-				"them into this one:\n%s") % _file_listing(report.moved.map(name_of)))
+		parts.append("Moved from another of your changelists:\n%s" % _file_listing(report.moved.map(name_of)))
 	if not report.get("orphaned", []).is_empty():
-		parts.append(("The shelf deletes these, but they are still open in Godot. Close them " +
-				"without saving - saving would put the file back:\n%s") % _file_listing(report.orphaned))
+		parts.append(("Deleted from your workspace but still open in Godot. Close these files " +
+				"without saving, or they'll be created again:\n%s") % _file_listing(report.orphaned))
 	if not report.resolve.is_empty():
-		parts.append(("These already had your edits, which are kept. Perforce needs the two " +
-				"versions combined before you submit:\n%s") % _file_listing(report.resolve.map(name_of)))
+		parts.append(("Your changes to these files were kept. Resolve them with the shelved " +
+				"versions before you submit:\n%s") % _file_listing(report.resolve.map(name_of)))
 	if not report.behind.is_empty():
-		parts.append(("These were shelved against an older version than the latest on the server. " +
-				"Submit asks you to combine them with the latest first:\n%s") % _file_listing(report.behind.map(name_of)))
+		parts.append(("These files have a newer version on the server. You'll need to resolve " +
+				"them before you submit:\n%s") % _file_listing(report.behind.map(name_of)))
 	if not report.refused.is_empty():
 		var lines: Array = []
 		for r in report.refused:
@@ -603,7 +596,7 @@ func _shelf_base_diff(change: String, file: Dictionary, files: Array) -> Diction
 	var check := _revision_diffable(String(file.type), int(file.size))
 	var file_name := String(file.depot).get_file()
 	if check.verdict == "binary":
-		return fail.call("'%s' is stored in Perforce as a binary file (an image, sound or model), so there's nothing to show side by side." % file_name)
+		return fail.call("Can't show a diff of %s because it's a binary file." % file_name)
 	if check.verdict == "too big":
 		return fail.call(_diff_too_big_message(file_name, int(check.size)))
 	var shelved := "%s@=%s" % [file.depot, change]
@@ -622,7 +615,7 @@ func _shelf_base_diff(change: String, file: Dictionary, files: Array) -> Diction
 	if _shutting_down:
 		return fail.call("")
 	if b.exit_code != 0:
-		return fail.call("Godot couldn't download the shelved '%s'. Press \"Log\" in the P4G panel to see what Perforce said." % file_name)
+		return fail.call("Couldn't download the shelved version of %s. See the P4Godot log for details." % file_name)
 	var new_text := "" if b.output.is_empty() else String(b.output[0])
 	var right := "%s  (shelved in #%s)" % [file.depot, change]
 	if base.is_empty():
@@ -632,13 +625,13 @@ func _shelf_base_diff(change: String, file: Dictionary, files: Array) -> Diction
 	var d := await _p4_exec(["diff2", "-t", "-dul", base, shelved])
 	var text := "" if d.output.is_empty() else String(d.output[0])
 	if d.exit_code != 0 or not text.contains("===="):
-		return fail.call("Godot couldn't compare %s with %s. Press \"Log\" in the P4G panel to see what Perforce said." % [base, shelved])
+		return fail.call("Couldn't compare %s with %s. See the P4Godot log for details." % [base, shelved])
 	if _diff2_identical(text):
-		return fail.call("The shelved '%s' is identical to %s%s." % [file_name, base,
-				" - it was moved without being changed" if file.action == "move/add" else ""])
+		return fail.call("The shelved version of %s is identical to %s.%s" % [file_name, base,
+				" The file was moved without changes." if file.action == "move/add" else ""])
 	var a := await _p4_exec(["print", "-q", base])
 	if a.exit_code != 0:
-		return fail.call("Godot couldn't download %s to compare against. Press \"Log\" in the P4G panel to see what Perforce said." % base)
+		return fail.call("Couldn't download %s. See the P4Godot log for details." % base)
 	return {"ok": true, "reason": "", "old": "" if a.output.is_empty() else String(a.output[0]),
 			"new": new_text, "unified": text, "left": base, "right": right}
 
@@ -657,12 +650,12 @@ func _shelf_workspace_diff(change: String, file: Dictionary) -> Dictionary:
 	var file_name := String(file.depot).get_file()
 	var check := _revision_diffable(String(file.type), int(file.size))
 	if check.verdict == "binary":
-		return fail.call("'%s' is stored in Perforce as a binary file (an image, sound or model), so there's nothing to show side by side." % file_name)
+		return fail.call("Can't show a diff of %s because it's a binary file." % file_name)
 	if check.verdict == "too big":
 		return fail.call(_diff_too_big_message(file_name, int(check.size)))
 	var f := FileAccess.open(local, FileAccess.READ)
 	if f == null:
-		return fail.call("Godot couldn't read '%s' from your computer. Check it isn't open in another program." % local)
+		return fail.call("Can't read %s. Check that it isn't open in another program." % local)
 	if f.get_length() > DIFF_MAX_BYTES:
 		return fail.call(_diff_too_big_message(file_name, int(f.get_length())))
 	var new_text := f.get_as_text()
@@ -670,12 +663,12 @@ func _shelf_workspace_diff(change: String, file: Dictionary) -> Dictionary:
 	var shelved := "%s@=%s" % [file.depot, change]
 	var a := await _p4_exec(["print", "-q", shelved])
 	if a.exit_code != 0:
-		return fail.call("Godot couldn't download the shelved '%s'. Press \"Log\" in the P4G panel to see what Perforce said." % file_name)
+		return fail.call("Couldn't download the shelved version of %s. See the P4Godot log for details." % file_name)
 	var old_text := "" if a.output.is_empty() else String(a.output[0])
 	var old_lines := _split_lines(old_text)
 	var new_lines := _split_lines(new_text)
 	if old_lines == new_lines:
-		return fail.call("'%s' on your computer is identical to the shelved version." % file_name)
+		return fail.call("Your version of %s is identical to the shelved version." % file_name)
 	return {"ok": true, "reason": "", "old": old_text, "new": new_text,
 			"unified": _line_diff_unified(old_lines, new_lines),
 			"left": "Shelved in changelist #%s" % change,
@@ -704,7 +697,7 @@ func _diff_shelved_row(meta: Dictionary, vs_workspace: bool) -> void:
 		if String(f.depot) == String(meta.depot_path):
 			file = f
 	if file.is_empty():
-		await _show_alert("'%s' is no longer shelved in changelist #%s." % [meta.depot_path, meta.change])
+		await _show_alert("%s is no longer shelved in changelist #%s." % [meta.depot_path, meta.change])
 		_request_refresh()
 		return
 	var data: Dictionary = await _shelf_workspace_diff(String(meta.change), file) if vs_workspace \
@@ -731,11 +724,11 @@ func _build_shelves_window() -> void:
 	var top := HBoxContainer.new()
 	root.add_child(top)
 	_shelves_filter = OptionButton.new()
-	_shelves_filter.add_item("Everyone's shelves in this project")
-	_shelves_filter.add_item("My shelves")
+	_shelves_filter.add_item("All shelved changelists")
+	_shelves_filter.add_item("My shelved changelists")
 	_shelves_filter.item_selected.connect(func(_i: int) -> void: _load_shelves_list())
 	top.add_child(_shelves_filter)
-	_add_toolbar_button(top, "Reload", "Refresh", "List the shelves again.",
+	_add_toolbar_button(top, "Reload", "Refresh", "Refresh the list of shelved changelists.",
 			func() -> void: _load_shelves_list(), true)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -744,12 +737,12 @@ func _build_shelves_window() -> void:
 	number_label.text = "Changelist:"
 	top.add_child(number_label)
 	_shelves_number = LineEdit.new()
-	_shelves_number.placeholder_text = "number"
+	_shelves_number.placeholder_text = "Number"
 	_shelves_number.custom_minimum_size = Vector2(90, 0)
-	_shelves_number.tooltip_text = "Open any shelved changelist by its number - from a code review or a teammate's message."
+	_shelves_number.tooltip_text = "Enter the number of any shelved changelist, even one that isn't listed."
 	_shelves_number.text_submitted.connect(func(_t: String) -> void: _on_shelves_open_pressed())
 	top.add_child(_shelves_number)
-	_add_toolbar_button(top, "", "Open", "Show the shelved changelist with this number.",
+	_add_toolbar_button(top, "", "Open", "Show the files shelved in this changelist.",
 			_on_shelves_open_pressed)
 
 	_shelves_heading = Label.new()
@@ -766,8 +759,8 @@ func _build_shelves_window() -> void:
 	_shelves_tree.column_titles_visible = true
 	_shelves_tree.select_mode = Tree.SELECT_ROW
 	_shelves_tree.custom_minimum_size = Vector2(0, 180)
-	var titles := ["Change", "User", "Workspace", "Date", "Description"]
-	var widths := [80, 110, 150, 150, 0]
+	var titles := ["Changelist", "User", "Workspace", "Date", "Description"]
+	var widths := [90, 110, 150, 150, 0]
 	for c in titles.size():
 		_shelves_tree.set_column_title(c, titles[c])
 		_shelves_tree.set_column_title_alignment(c, HORIZONTAL_ALIGNMENT_LEFT)
@@ -788,7 +781,7 @@ func _build_shelves_window() -> void:
 	_shelf_files_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_shelf_files_tree.size_flags_stretch_ratio = 2.0
 	_shelf_files_tree.custom_minimum_size = Vector2(0, 160)
-	_shelf_files_tree.set_column_title(0, "Shelved file")
+	_shelf_files_tree.set_column_title(0, "Shelved File")
 	_shelf_files_tree.set_column_title(1, "Action")
 	_shelf_files_tree.set_column_expand(1, false)
 	_shelf_files_tree.set_column_custom_minimum_width(1, int(100 * EditorInterface.get_editor_scale()))
@@ -805,13 +798,13 @@ func _build_shelves_window() -> void:
 	var buttons := HBoxContainer.new()
 	root.add_child(buttons)
 	_shelf_diff_button = _add_toolbar_button(buttons, "", "Diff vs Base",
-			"Show what the shelf changes in the selected file: the shelved version beside the revision it was made from. Double-clicking a file does the same.",
+			"Compare the shelved version with the revision it was based on. You can also double-click the file.",
 			_on_shelf_diff_pressed)
 	_shelf_workspace_button = _add_toolbar_button(buttons, "", "Diff vs Workspace",
-			"Compare the shelved version of the selected file with the one on your computer.",
+			"Compare the shelved version with your version.",
 			_on_shelf_workspace_pressed)
 	_shelf_unshelve_button = _add_toolbar_button(buttons, "", "Unshelve All...",
-			"Copy the shelved files into your workspace, checked out in a changelist you choose. Select files to unshelve only those.",
+			"Copy the shelved files to your workspace, checked out in a changelist you choose. Select files to unshelve only those.",
 			_on_shelf_unshelve_pressed)
 
 	dock.add_child(shelves_window)
@@ -868,11 +861,11 @@ func _populate_shelves_list(select_change: String) -> void:
 		item.set_metadata(0, String(s.change))
 		if String(s.change) == select_change:
 			to_select = item
-	var who := "your" if _shelves_filter.selected == 1 else "everyone's"
-	_shelves_heading.text = "  %d of %s newest shelved changelists with files in this project%s" % [
-			_shelves_list.size(), who, "" if _shelves_list.size() < SHELVES_LIST_MAX else " (the limit)"]
+	_shelves_heading.text = "  %s with files in this project%s" % [
+			_count(_shelves_list.size(), "shelved changelist"),
+			"" if _shelves_list.size() < SHELVES_LIST_MAX else " (most recent only)"]
 	if _shelves_list.is_empty():
-		_shelves_heading.text = "  No shelved changelists with files in this project. Enter a number above to open any other."
+		_shelves_heading.text = "  No shelved changelists with files in this project. To open another one, enter its number above."
 	if to_select:
 		to_select.select(0)
 	elif _shelf.is_empty() or not select_change.is_empty():
@@ -882,7 +875,7 @@ func _populate_shelves_list(select_change: String) -> void:
 func _on_shelves_open_pressed() -> void:
 	var text := _shelves_number.text.strip_edges().trim_prefix("#")
 	if not text.is_valid_int() or int(text) <= 0:
-		await _show_alert("Type a changelist number, like 1234.")
+		await _show_alert("Enter a changelist number, such as 1234.")
 		return
 	await _open_shelf_number(str(int(text)))
 
@@ -898,10 +891,10 @@ func _open_shelf_number(change: String) -> void:
 			or token != _shelf_load_token:
 		return
 	if shelf.is_empty():
-		await _show_alert("Perforce has no changelist #%s." % change)
+		await _show_alert("Can't find changelist #%s." % change)
 		return
 	if shelf.files.is_empty():
-		await _show_alert("Changelist #%s has no shelved files - it may have been submitted, or its shelf deleted." % change)
+		await _show_alert("Changelist #%s has no shelved files." % change)
 		return
 	var listed := false
 	for s: Dictionary in _shelves_list:
@@ -958,7 +951,7 @@ func _show_shelf_files(shelf: Dictionary) -> void:
 		_shelf_detail.text = ""
 	else:
 		var bias := int(Time.get_time_zone_from_system().get("bias", 0))
-		_shelf_detail.text = "Changelist %s by %s@%s, %s\n\n%s" % [shelf.change, shelf.user,
+		_shelf_detail.text = "Changelist #%s by %s@%s, %s\n\n%s" % [shelf.change, shelf.user,
 				shelf.client, _history_date(int(shelf.time), bias), shelf.desc]
 	_update_shelf_buttons()
 
@@ -980,7 +973,7 @@ func _update_shelf_buttons() -> void:
 	var picked := _shelf_selected_files()
 	var states: Array = []
 	if _shelf.is_empty():
-		var why := "Select a shelved changelist first."
+		var why := "Select a shelved changelist."
 		states = [{"ok": false, "reason": why}, {"ok": false, "reason": why}, {"ok": false, "reason": why}]
 	else:
 		var one := {"ok": false, "reason": "Select one file."}

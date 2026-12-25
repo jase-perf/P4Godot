@@ -113,7 +113,7 @@ inside it". It's part of the command; type it literally.
 
 **Dock** (also **panel**) — one of the areas around the edge of the Godot
 editor holding a tool: the FileSystem dock, the Inspector, the Import dock.
-P4Godot adds one called **P4G** at the bottom.
+P4Godot adds one called **P4Godot** at the bottom.
 
 **Addon** (also **plugin**) — code you drop into your project's `addons/`
 folder to add features to the editor. P4Godot is one. You switch it on under

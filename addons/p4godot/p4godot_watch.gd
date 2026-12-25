@@ -70,6 +70,9 @@ const CTX_DETECTED_HISTORY := 904
 const CTX_DETECTED_REVERT := 905
 const SETTINGS_MENU_ALLWRITE := 11
 
+# project.godot was made writable for Godot's save and still has to be checked out.
+var _project_godot_unlocked := false
+
 # Per file, keyed by _path_key: [local path, modification time (-1: missing
 # from disk), unix time it was checked, verdict]. The verdict is what
 # `reconcile` would open the file for ("edit", "add", "delete"), or "" when
@@ -215,7 +218,7 @@ func _scan_for_external_changes(reason: String) -> void:
 		# dialog would turn the watcher off for the rest of the session.
 		if Time.get_ticks_msec() - _external_scan_started_msec < EXTERNAL_SCAN_STUCK_MSEC:
 			return
-		_log("The last look for changed files never finished - starting a new one.")
+		_log("The last check for changed files didn't finish. Started a new one.")
 	if _identity_checked and not _p4_available:
 		return # p4 was unavailable at startup - the plugin is inert.
 	if _server_unreachable():
@@ -244,7 +247,7 @@ func _scan_for_external_changes_inner(reason: String) -> void:
 		return
 	var epoch := _watch_epoch
 	if _verbose_log:
-		_log("Looking for changed files in the workspace (%s)..." % reason)
+		_log("Checking the workspace for changed files (%s)..." % reason)
 	var records: Variant = await _opened_records()
 	if records == null or _watch_gone(epoch):
 		return
@@ -271,8 +274,8 @@ func _scan_for_external_changes_inner(reason: String) -> void:
 	if walked.is_empty() and not DirAccess.dir_exists_absolute(root):
 		return
 	if walked.size() >= WATCH_MAX_FILES:
-		_log(("The workspace has more than %d files; P4Godot watches only the first %d it " +
-				"finds. Narrow the workspace view or ignore large folders.") % [WATCH_MAX_FILES, WATCH_MAX_FILES])
+		_log(("The workspace has more than %d files. Only the first %d are watched for " +
+				"changes. To watch the rest, narrow the workspace view or ignore large folders.") % [WATCH_MAX_FILES, WATCH_MAX_FILES])
 
 	await _classify_dirs(dirs, walked)
 	if _watch_gone(epoch):
@@ -298,8 +301,8 @@ func _scan_for_external_changes_inner(reason: String) -> void:
 	var paths: Array = plan.check
 	_watch_last_checked = paths
 	if paths.size() > 1000:
-		_log(("Checking %d files in the workspace for changes made outside Godot. This " +
-				"happens once; after that only files that change are checked.") % paths.size())
+		_log(("Checking %d files in the workspace for changes. Later checks cover only " +
+				"files that have changed since.") % paths.size())
 	var verdicts: Variant = await _reconcile_preview_paths(paths)
 	if verdicts == null or _watch_gone(epoch):
 		return # The server stopped answering (nothing learned; try again later), or the workspace changed.
@@ -503,7 +506,8 @@ func _act_on_detected(opened: Dictionary, epoch: int) -> void:
 		_ask_about_bulk(bulk) # not awaited: a pass mustn't wait on a dialog
 	if not to_open.is_empty():
 		var names: Array = to_open.map(func(r: Dictionary) -> String: return _tree_label(_local_key(r.local)))
-		_log("Changed outside Godot - opening in Perforce: %s" % ", ".join(names.slice(0, 10)) \
+		_log("Checking out %s changed outside Godot: %s" % [_count(names.size(), "file"),
+				", ".join(names.slice(0, 10))] \
 				+ ("" if names.size() <= 10 else " and %d more" % (names.size() - 10)))
 		var now_opened: Variant = await _open_detected(to_open)
 		if _watch_gone(epoch):
@@ -588,7 +592,7 @@ func _open_detected(rows: Array) -> Variant:
 		if opened.has(row.key):
 			if _watch_refused.has(row.key):
 				_watch_refused.erase(row.key)
-				_log("'%s' is checked out now - Perforce let it go." % _tree_label(_local_key(String(row.local))))
+				_log("Checked out %s, which couldn't be checked out before." % _tree_label(_local_key(String(row.local))))
 			continue
 		if not depot_of.has(row.key):
 			# Not opened, and Perforce didn't refuse it by name: the verdict
@@ -606,7 +610,7 @@ func _open_detected(rows: Array) -> Variant:
 		_watch_cache_dirty = true
 	_request_refresh()
 	if not to_ask.is_empty():
-		_log("Perforce refused %d of the %d changed file(s)." % [refused_rows.size(), rows.size()])
+		_log("Couldn't check out %d of %s." % [refused_rows.size(), _count(rows.size(), "changed file")])
 		_ask_about_refused(to_ask) # not awaited: a pass mustn't wait on a dialog
 	return opened
 
@@ -615,16 +619,17 @@ func _open_detected(rows: Array) -> Variant:
 ## <user@workspace>" when the file is exclusive and someone has it.
 static func _refusal_reason(lines: Array, key: String, depot: String) -> String:
 	var reason := ""
+	var depot_key := _path_key(depot)
 	for line: String in lines:
 		var l := _path_key(line)
-		if not (l.contains(key) or (not depot.is_empty() and l.contains(depot))):
+		if not (l.contains(key) or (not depot_key.is_empty() and l.contains(depot_key))):
 			continue
 		var at := l.find("also opened by ")
 		if at >= 0:
 			return "locked by " + line.substr(at + "also opened by ".length()).strip_edges()
 		if reason.is_empty():
 			reason = line.strip_edges()
-	return reason if not reason.is_empty() else "Perforce didn't open it; the Log says why."
+	return reason if not reason.is_empty() else "see the P4Godot log for details"
 
 
 ## How to undo a change on disk with `p4 clean`, by what reconcile would
@@ -650,28 +655,27 @@ func _ask_about_refused(rows: Array) -> void:
 	var listing: Array = rows.map(func(r: Dictionary) -> String:
 		return "%s - %s" % [_tree_label(_local_key(String(r.local))), _watch_refused.get(r.key, "")])
 	var revertable: Array = rows.filter(func(r: Dictionary) -> bool: return not _clean_flag(String(r.action)).is_empty())
-	var text := ("Perforce wouldn't check out %s you changed:\n\n%s\n\nUsually that means a " +
-			"teammate has it checked out exclusively: only one person can change such a file at a " +
-			"time. Your change can't be submitted until they submit or revert theirs, and if " +
-			"they submit, yours has to be redone on top of their version.") % [
-			"this file" if rows.size() == 1 else "these files", _file_listing(listing)]
+	var text := "Can't check out %s you changed:\n\n%s\n\n" % [_count(rows.size(), "file"), _file_listing(listing)]
 	if revertable.is_empty():
-		await _show_alert(text + ("\n\nP4Godot keeps trying, and checks it out as soon as " +
-				"Perforce allows."))
+		await _show_alert(text + "You can't submit your changes yet. P4Godot will keep trying to check out %s." % (
+				"this file" if rows.size() == 1 else "these files"))
 		_watch_asking = false
 		return
-	var revert: bool = await _show_confirm_dialog(text + ("\n\nRevert puts back the version " +
-			"you had - your change is lost. Keep leaves it on your computer, listed in the P4G " +
-			"panel under \"Changed, not checked out\", and P4Godot checks it out as soon as " +
-			"Perforce allows."),
-			"Revert My Change" if revertable.size() == 1 else "Revert My Changes",
-			"Keep It" if rows.size() == 1 else "Keep Them")
+	var which := "this file" if rows.size() == 1 else "these files"
+	var reverted := which
+	if revertable.size() < rows.size():
+		reverted = _count(revertable.size(), "edited or deleted file")
+	var revert: bool = await _show_confirm_dialog(text + ("If you revert, your changes to %s will " +
+			"be lost.%s\n\nIf you keep your changes, P4Godot will keep trying to check out %s. " +
+			"If someone else submits a newer version first, you may have to redo your changes.") % [
+			reverted, "" if revertable.size() == rows.size() else " New files stay in your workspace.", which],
+			"Revert", "Keep Changes")
 	if epoch != _watch_epoch:
 		return # The workspace changed while the question was up.
 	if revert:
 		await _revert_detected(revertable)
 	else:
-		_log("Kept %d change(s) Perforce wouldn't check out; trying again on each look." % rows.size())
+		_log("Kept changes to %s that couldn't be checked out." % _count(rows.size(), "file"))
 	_watch_asking = false
 
 
@@ -686,13 +690,18 @@ func _ask_about_bulk(rows: Array) -> void:
 	var deletes := rows.size() - adds
 	var names: Array = rows.map(func(r: Dictionary) -> String:
 		return "%s  (%s)" % [_tree_label(_local_key(String(r.local))), r.action])
-	var yes: bool = await _show_confirm_dialog(("P4Godot found %d new and %d deleted files in your " +
-			"workspace at once:\n\n%s\n\nThat many usually means a first look at a workspace " +
-			"with files Perforce doesn't have yet (build output, say), or a folder deleted by " +
-			"mistake. Open them all in Perforce now?\n\nEither way they're listed in the P4G " +
-			"panel under \"Changed, not checked out\". Files that shouldn't be in Perforce " +
-			"belong in your ignore file (.p4ignore).") % [adds, deletes, _file_listing(names)],
-			"Open Them in Perforce", "Not Now")
+	var marks: Array = []
+	if adds > 0:
+		marks.append("%s for add" % _count(adds, "new file"))
+	if deletes > 0:
+		marks.append("%s for delete" % _count(deletes, "deleted file"))
+	var warning := "" if deletes == 0 else ("Submitting will delete the deleted files from the " +
+			"server for everyone. If you didn't delete them yourself, choose Not Now and check " +
+			"why they're missing.\n\n")
+	var yes: bool = await _show_confirm_dialog(("Mark %s?\n\n%s\n\n%sIf you choose Not Now, they stay " +
+			"listed under \"Changed, not checked out\" in the P4Godot panel. To keep files out of " +
+			"Perforce, add them to your ignore file (.p4ignore).") % [" and ".join(marks), _file_listing(names), warning],
+			"Mark Files", "Not Now")
 	if epoch == _watch_epoch:
 		if yes:
 			await _open_detected_rows(rows)
@@ -734,7 +743,7 @@ func _revert_detected(rows: Array) -> void:
 		gone[_path_key(local)] = true
 	_set_watch_detected(_watch_detected.filter(func(r: Dictionary) -> bool: return not gone.has(r.key)))
 	EditorInterface.get_resource_filesystem().scan()
-	_log("Put back the version you had of %d file(s)." % done.size())
+	_log("Reverted %s that weren't checked out." % _count(done.size(), "file"))
 
 
 # ---------------------------------------------------------------------------
@@ -868,7 +877,7 @@ func _classify_dirs(dirs: Array, walked: Dictionary) -> void:
 				newly.append(key)
 	_watch_cache_dirty = true
 	if not newly.is_empty():
-		_log("Not watching %d folder(s) that the workspace leaves out or ignores: %s" % [newly.size(),
+		_log("Not watching %s (ignored or outside the workspace view): %s" % [_count(newly.size(), "folder"),
 				", ".join(newly.slice(0, 5).map(func(k: String) -> String: return _tree_label(_local_key(k))))
 				+ ("" if newly.size() <= 5 else ", ...")])
 
@@ -1195,7 +1204,7 @@ func _tidy_opened_files(records: Array, settle: bool) -> int:
 		match String(step.kind):
 			"add gone":
 				if await _p4_ok(["revert", "-k", local]):
-					_log("'%s' was deleted from disk, so it no longer belongs in %s - taken out." % [shown, where])
+					_log("Removed %s from %s because the file was deleted." % [shown, where])
 					done += 1
 			"move gone":
 				if not await _p4_ok(["revert", "-k", local]):
@@ -1203,31 +1212,32 @@ func _tidy_opened_files(records: Array, settle: bool) -> int:
 				done += 1
 				var source := String(step.get("source", ""))
 				if source.is_empty():
-					_log("'%s' was deleted from disk, so its rename was taken out of %s." % [shown, where])
+					_log("Removed the move of %s from %s because the file was deleted." % [shown, where])
 				elif FileAccess.file_exists(source):
 					var verdict := await _reopen_if_changed(source, change)
-					_log("'%s' is gone and '%s' is back, so the rename was taken out of %s%s." % [
-							shown, _tree_label(_local_key(source)), where,
-							" (the old name is checked out: it changed)" if verdict == "edit" else ""])
+					var old_shown := _tree_label(_local_key(source))
+					_log("Removed the move of %s to %s from %s because the file is back at its old location.%s" % [
+							old_shown, shown, where,
+							" Checked out %s, which has changes." % old_shown if verdict == "edit" else ""])
 				else:
 					await _p4_exec_logged(["delete", "-k", "-c", change, source])
-					_log("'%s' was renamed in %s and then deleted from disk, so %s now deletes '%s'." % [
-							shown, where, where, _tree_label(_local_key(source))])
+					_log("Marked %s for delete in %s because it was moved to %s and then deleted." % [
+							_tree_label(_local_key(source)), where, shown])
 			"delete back":
 				if not await _p4_ok(["revert", "-k", local]):
 					continue
 				done += 1
 				match await _reopen_if_changed(local, change):
 					"edit":
-						_log("'%s' was opened for delete but is back on disk, changed - checked out in %s instead." % [shown, where])
+						_log("Checked out %s in %s. It was marked for delete, but the file is back and has changes." % [shown, where])
 					"clean":
 						await _make_read_only_if_due(local, String(step.type))
-						_log("'%s' was opened for delete but is back on disk, unchanged - the delete was undone." % shown)
+						_log("Reverted %s, which was marked for delete, because the file is back and has no changes." % shown)
 					_:
 						# Not known whether it changed: leave it writable, so
 						# nothing can overwrite it; the watcher lists it if so.
-						_log(("'%s' was opened for delete but is back on disk; the delete was undone. " +
-								"Perforce didn't say whether it changed - Reconcile will.") % shown)
+						_log(("Reverted %s, which was marked for delete, because the file is back. " +
+								"Couldn't check it for changes. Use Reconcile... to find them.") % shown)
 	if done > 0:
 		_forget_watch_entries(plan.map(func(step: Dictionary) -> String: return String(step.local)))
 		_request_refresh()
@@ -1378,52 +1388,78 @@ func _offer_project_godot_writable() -> void:
 	# Recorded before anything is awaited: the startup call and the
 	# connection-setup call must not both get past this.
 	settings.set_project_metadata(SETTINGS_SECTION, "project_godot_writable_asked", true)
+	if not await _project_godot_wants_writable() or not await _show_project_godot_offer():
+		return
+	await _make_project_godot_writable()
+	_request_refresh()
+
+
+func _project_godot_wants_writable() -> bool:
 	if await _workspace_is_allwrite():
-		return
+		return false
 	var rec := await _fetch_fstat_record("res://project.godot")
-	if rec.is_empty() or not rec.has("headType") or rec.has("action") \
-			or _type_is_writable(String(rec.headType)):
-		return # Not in Perforce, already checked out, or already writable.
-	if not await _show_project_godot_offer():
-		return
+	# `type` is the filetype it is open with, `headType` the submitted one. No
+	# headType: not in Perforce, or not submitted yet.
+	return rec.has("headType") and not _type_is_writable(String(rec.get("type", rec.headType)))
+
+
+## Ticking the plugin's box makes Godot save project.godot about 1.5 seconds
+## later (measured, 4.8), and on Windows that save fails with "Load Errors"
+## when the file is read-only. Perforce may not have answered by then, or may
+## not be set up at all, so lift the read-only flag now and check the file out
+## when there is a connection.
+func _unlock_project_godot() -> void:
 	var local := ProjectSettings.globalize_path("res://project.godot")
-	if await _p4_ok(["edit", "-t", "+w", local]):
-		_log(("project.godot is checked out with the always-writable filetype. Submit it, and " +
-				"nobody on your team gets Godot's \"Unable to write project.godot\" error again."))
+	if FileAccess.open(local, FileAccess.READ_WRITE) != null:
+		return
+	if not _set_file_writable(local, true):
+		_log("Couldn't make project.godot writable. Godot may not be able to save it.")
+		return
+	_project_godot_unlocked = true
+	_check_out_unlocked_project_godot()
+
+
+## The second half of _unlock_project_godot(). Without a connection it waits
+## for connection setup to call it again.
+func _check_out_unlocked_project_godot() -> void:
+	if not _project_godot_unlocked or not await _ensure_identity() or not _project_godot_unlocked:
+		return
+	_project_godot_unlocked = false
+	if not await _needs_checkout(ProjectSettings.globalize_path("res://project.godot")):
+		return # Not in Perforce, or already checked out.
+	var result: Dictionary = await _do_checkout("res://project.godot")
+	if result.ok:
+		_log("Checked out project.godot, which changes when P4Godot is enabled.")
 	else:
-		await _show_alert(("Perforce wouldn't change project.godot's filetype. Press \"Log\" in " +
-				"the P4G panel to see what it said."))
+		_log("Couldn't check out project.godot, which changes when P4Godot is enabled: %s." % result.reason)
 	_request_refresh()
 
 
 func _show_project_godot_offer() -> bool:
-	return await _show_confirm_dialog(("Godot writes project.godot every time the editor " +
-			"starts, and when the file is read-only - as it is in your workspace - Godot shows " +
-			"\"Load Errors: Unable to write project.godot\".\n\nP4Godot can check project.godot " +
-			"out with the always-writable filetype (+w). Submit it, and nobody on your team sees " +
-			"that error again."), "Make It Writable", "Not Now")
+	return await _show_confirm_dialog(("Make project.godot always writable?\n\nGodot saves " +
+			"this file every time the editor starts, and shows \"Load Errors\" when it's read-only. " +
+			"P4Godot will check it out and change its file type to always writable (+w). Submit it " +
+			"to fix the error for your whole team."), "Make Writable", "Not Now")
 
 
 func _show_allwrite_offer() -> bool:
-	return await _show_confirm_dialog(("Your Perforce workspace keeps files read-only " +
-			"until you check them out. Godot rewrites some files on its own - every .import " +
-			"file when it reimports, and scenes when it re-saves them - and those writes fail " +
-			"on read-only files.\n\nP4Godot can switch the workspace to leave files writable. " +
-			"It then watches the workspace and checks out what you change, from Godot or any " +
-			"other program, and Get Latest still never overwrites a file you changed.\n\nYou " +
-			"can switch back at any time in the P4G panel's settings menu."),
-			"Make Files Writable", "Not Now")
+	return await _show_confirm_dialog(("Make the files in your workspace writable?\n\n" +
+			"Godot updates some files automatically, such as .import files, and can't save them while " +
+			"they're read-only. P4Godot will find the files you change and check them out, and its " +
+			"Get Latest won't overwrite your changes.\n\nYou can change this later in the P4Godot " +
+			"panel's settings menu."), "Make Writable", "Not Now")
 
 
 func _on_workspace_connected() -> void:
+	_check_out_unlocked_project_godot()
 	_offer_allwrite_once()
 
 
 func _add_workspace_settings(popup: PopupMenu) -> void:
 	popup.add_check_item("Leave workspace files writable", SETTINGS_MENU_ALLWRITE)
 	popup.set_item_tooltip(popup.get_item_index(SETTINGS_MENU_ALLWRITE),
-			("Switch the Perforce workspace between leaving files writable (\"allwrite\") and " +
-			"keeping them read-only until checked out."))
+			("Turn on the workspace's allwrite option. When off, files are read-only until " +
+			"they're checked out."))
 
 
 func _sync_settings_menu() -> void:
@@ -1437,8 +1473,8 @@ func _on_settings_menu_id_pressed(id: int) -> void:
 		settings_menu.get_popup().hide()
 		var words := await _read_client_options()
 		if words.is_empty():
-			await _show_alert(("Godot couldn't read your workspace's settings from Perforce. " +
-					"Press \"Log\" in the P4G panel to see what it said."))
+			await _show_alert(("Couldn't read your workspace's settings. " +
+					"See the P4Godot log for details."))
 			return
 		await _switch_allwrite(not ("allwrite" in words), true)
 		return
@@ -1453,29 +1489,28 @@ func _switch_allwrite(on: bool, confirm: bool) -> void:
 		await _show_alert(NOT_CONNECTED_MESSAGE)
 		return
 	if confirm:
-		var text := ("Leave the files in workspace '%s' writable?\n\nGodot and other programs can " +
-				"then change any file, and P4Godot checks out what changed. Get Latest never " +
-				"overwrites a file you changed.") % _p4_client if on else \
-				("Make the files in workspace '%s' read-only until checked out?\n\nFiles you " +
-				"changed but haven't checked out stay writable, so nothing overwrites them; the " +
-				"P4G panel lists them.") % _p4_client
-		if not await _show_confirm_dialog(text, "Leave Writable" if on else "Make Read-Only", "Cancel"):
+		var text := ("Make the files in workspace %s writable?\n\nYou can then change files " +
+				"without checking them out first. P4Godot will find the files you change, and its " +
+				"Get Latest won't overwrite them.") % _p4_client if on else \
+				("Make the files in workspace %s read-only until they're checked out?\n\nFiles " +
+				"you changed without checking out stay writable and are listed in the P4Godot panel.") % _p4_client
+		if not await _show_confirm_dialog(text, "Make Writable" if on else "Make Read-Only", "Cancel"):
 			return
 	var spec_result := await _p4_exec(["client", "-o"])
 	var spec := "" if spec_result.output.is_empty() else String(spec_result.output[0])
 	var new_spec := _spec_with_allwrite(spec, on)
 	if int(spec_result.exit_code) != 0 or new_spec == spec:
-		await _show_alert(("Godot couldn't change your workspace's settings. Press \"Log\" in " +
-				"the P4G panel to see what Perforce said."))
+		await _show_alert(("Couldn't change your workspace's settings. " +
+				"See the P4Godot log for details."))
 		return
 	var saved := await _p4_exec_spec(["client", "-i"], new_spec)
 	var said := "" if saved.output.is_empty() else String(saved.output[0])
 	if int(saved.exit_code) != 0 or not said.contains("saved"):
-		await _show_alert("Perforce didn't change the workspace:\n\n%s" % said.strip_edges())
+		await _show_alert("Couldn't change your workspace's settings.\n\n%s" % said.strip_edges())
 		return
 	_client_allwrite = on
-	_log("Workspace '%s' now %s." % [_p4_client,
-			"leaves files writable (allwrite)" if on else "keeps files read-only until checked out (noallwrite)"])
+	_log("Workspace %s now %s." % [_p4_client,
+			"keeps files writable (allwrite)" if on else "keeps files read-only until they're checked out (noallwrite)"])
 
 	var recs := _parse_ztag(await _p4_exec(["-ztag", "fstat", "-Rh", "-T",
 			"clientFile,headType,action", _workspace_scope()]))
@@ -1521,18 +1556,17 @@ func _switch_allwrite(on: bool, confirm: bool) -> void:
 	if not on:
 		_external_scan_last_msec = -EXTERNAL_SCAN_MIN_INTERVAL_MSEC
 		_scan_for_external_changes("switched to read-only files") # lists what stayed writable
-	var text := ("Done. %d file(s) are now %s." % [changed, "writable" if on else "read-only"])
+	var text := "Made %s %s." % [_count(changed, "file"), "writable" if on else "read-only"]
 	if unanswered:
-		text += ("\n\nPerforce didn't answer while P4Godot checked which files you changed, so " +
-				"%d file(s) were left writable to be safe. Switch again once the server is back.") % kept
+		text += ("\n\nLeft %s writable because the Perforce server didn't respond to the check for " +
+				"changes. When it's available, turn \"Leave workspace files writable\" on and off again.") % _count(kept, "file")
 	elif kept > 0:
-		text += ("\n\n%d file(s) you changed without checking out stay writable; the P4G panel " +
-				"lists them under \"Changed, not checked out\".") % kept
+		text += ("\n\nLeft %s writable because of changes that aren't checked out. See " +
+				"\"Changed, not checked out\" in the P4Godot panel.") % _count(kept, "file")
 	if on and " clobber" in _options_line(new_spec):
-		text += ("\n\nYour workspace also has the \"clobber\" option, which lets a plain Get Latest " +
-				"in P4V overwrite writable files that aren't checked out - with writable files, " +
-				"that means your unsubmitted changes. P4Godot's own Get Latest never does; to " +
-				"be safe in P4V too, set the workspace to \"noclobber\" in P4V's workspace settings.")
+		text += ("\n\nYour workspace's clobber option is on, so Get Latest in P4V can overwrite your " +
+				"changes to files that aren't checked out. P4Godot's Get Latest won't. To prevent " +
+				"this, turn off clobber in P4V's workspace settings.")
 	_log(text.replace("\n\n", " "))
 	await _show_alert(text)
 
@@ -1593,12 +1627,12 @@ func _rebuild_tree(model: Dictionary) -> void:
 		return
 	var group := tree.create_item(tree.get_root(), 0)
 	group.set_text(0, "Changed, not checked out")
-	group.set_text(1, "%d file%s" % [rows.size(), "" if rows.size() == 1 else "s"])
+	group.set_text(1, _count(rows.size(), "file"))
 	group.set_custom_color(1, _dim_color())
 	group.set_text_alignment(1, HORIZONTAL_ALIGNMENT_RIGHT)
 	group.set_selectable(1, false)
-	group.set_tooltip_text(0, ("Files changed on disk that Perforce doesn't know about yet. " +
-			"Right-click a file to check it out, or this row to open them all."))
+	group.set_tooltip_text(0, ("Files changed in your workspace without being checked out. " +
+			"Right-click a file, or this row to add all of them to a changelist, including deletes."))
 	var bold := _editor_bold_font()
 	if bold:
 		group.set_custom_font(0, bold)
@@ -1611,10 +1645,10 @@ func _rebuild_tree(model: Dictionary) -> void:
 		var item := tree.create_item(group)
 		var refused := String(_watch_refused.get(row.key, ""))
 		item.set_text(0, _tree_label(key) + ("  (locked)" if not refused.is_empty() else ""))
-		var tip := "%s\nChanged on disk, not checked out. Right-click to %s." % [row.local,
-				_detected_verb(String(row.action)).to_lower()]
+		var tip := "%s\nNot checked out. Right-click and choose %s." % [row.local,
+				_detected_verb(String(row.action))]
 		if not refused.is_empty():
-			tip += "\nPerforce refused to open it: %s" % refused
+			tip += "\nCan't check out: %s" % refused
 			item.set_custom_color(0, _action_color("delete"))
 		item.set_tooltip_text(0, tip)
 		item.set_text(1, String(row.action))
@@ -1660,9 +1694,9 @@ func _populate_context_menu(meta: Dictionary) -> void:
 			_menu_add(m, "History", "History...", CTX_DETECTED_HISTORY)
 		if not _clean_flag(action).is_empty():
 			m.add_separator()
-			_menu_add(m, "UndoRedo", "Revert My Change...", CTX_DETECTED_REVERT)
+			_menu_add(m, "UndoRedo", "Revert...", CTX_DETECTED_REVERT)
 	else:
-		_menu_add(m, "ArrowUp", "Open All in Perforce", CTX_DETECTED_OPEN_ALL)
+		_menu_add(m, "ArrowUp", "Add All to Changelist", CTX_DETECTED_OPEN_ALL)
 	m.add_separator()
 	_menu_add(m, "Reload", "Refresh", CTX_REFRESH)
 
@@ -1679,9 +1713,11 @@ func _on_context_menu_id_pressed(id: int) -> void:
 		CTX_DETECTED_REVERT:
 			var row: Array = _watch_detected.filter(
 					func(r: Dictionary) -> bool: return r.local == String(meta.get("local", "")))
-			if not row.is_empty() and await _show_confirm_dialog(("Put back the version of '%s' " +
-					"you had? Your change to it is lost, and this can't be undone.") % _tree_label(
-					String(meta.get("res_path", ""))), "Revert My Change", "Cancel"):
+			if not row.is_empty() and await _show_confirm_dialog(("Revert %s? The last downloaded " +
+					"version will be restored, and changes you haven't saved will be lost."
+					if String(meta.get("action", "")).ends_with("delete")
+					else "Revert %s? Your changes to this file will be lost, including any you haven't saved.") % _tree_label(
+					String(meta.get("res_path", ""))), "Revert", "Cancel"):
 				await _revert_detected(row)
 		CTX_DETECTED_OPEN_ALL:
 			await _open_detected_rows(_watch_detected.duplicate())

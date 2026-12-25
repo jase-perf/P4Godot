@@ -12,7 +12,7 @@ every file in your game, so a whole team can work on it without overwriting
 each other. Game studios use it because it handles big art files well. It
 used to be called Helix Core, and you'll see it written as "P4".
 
-P4Godot (P4G for short) brings it into Godot 4. Start changing a file and it
+P4Godot brings it into Godot 4. Start changing a file and it
 offers to *check the file out* — to tell the server you're working on it.
 Everything you've changed is put in a "changelist" in a panel at the bottom of the editor,
 where you can compare it against the server's copy and send it to your team.
@@ -26,14 +26,14 @@ P4Godot is written in GDScript, so there's nothing to compile. Behind the
 scenes it runs `p4`, Perforce's command-line program, for you.
 
 <p align="center">
-  <img src="docs/images/hero-checkout.gif" alt="Typing in a script that isn't checked out: P4Godot asks to check it out, and after Check Out the file is listed under Default changelist in the P4G panel" width="760">
+  <img src="docs/images/hero-checkout.gif" alt="Typing in a script that isn't checked out: P4Godot asks to check it out, and after Check Out the file is listed under Default changelist in the P4Godot panel" width="760">
 </p>
 
 ## What you get
 
 <table>
   <tr>
-    <td width="50%"><a href="#the-p4g-panel-everything-you-have-changed"><img src="docs/images/changelist-dock.png" alt="The P4G panel listing changed files by changelist, with a file's right-click menu open"></a></td>
+    <td width="50%"><a href="#the-p4godot-panel-everything-you-have-changed"><img src="docs/images/changelist-dock.png" alt="The P4Godot panel listing changed files by changelist, with a file's right-click menu open"></a></td>
     <td width="50%"><a href="#diff-viewer"><img src="docs/images/diff-viewer.png" alt="The diff viewer showing a script's changed lines side by side"></a></td>
   </tr>
   <tr>
@@ -102,7 +102,7 @@ Now your project has been downloaded to your workspace folder and you can use th
 
 3. **Open the project.** In Godot, import the `project.godot` file inside
    your workspace folder.
-4. **Check whether the plugin is already there.** Look for a **P4G** tab at
+4. **Check whether the plugin is already there.** Look for a **P4Godot** tab at
    the bottom of the editor. If your team already uses P4Godot, it came down
    with the project: skip to step 5. If there's no tab:
    - Download `p4godot-*.zip` from the
@@ -111,17 +111,17 @@ Now your project has been downloaded to your workspace folder and you can use th
    - Copy the `addons` folder inside it into your project folder, next to
      `project.godot`. If you already have an `addons` folder, merge them.
    - In Godot, open **Project → Project Settings → Plugins** and tick
-     **P4Godot**. If Godot says it can't write `project.godot`, go to P4V,
-     right-click that file → **Check Out**, and tick the box again.
+     **P4Godot**. That changes `project.godot`, so P4Godot checks it out for
+     you once it's connected.
 
-   *You should see* the **P4G** tab appear.
-5. **Connect.** If P4Godot says it couldn't find `p4`, press **Install p4**.
+   *You should see* the **P4Godot** tab appear.
+5. **Connect.** If P4Godot says `p4` isn't installed, press **Install**.
    Then P4Godot asks for any information it needs,
    which is usually your password and potentially your server address. Pick the
    workspace you made in step 2.
-   *You should see* your user name and workspace in the P4G toolbar.
+   *You should see* your user name and workspace in the P4Godot toolbar.
 6. **If you installed the plugin in step 4, share it with your team.** Press
-   **Reconcile...** in the P4G panel. It finds the new `addons/p4godot/`
+   **Reconcile...** in the P4Godot panel. It finds the new `addons/p4godot/`
    files and adds them to your **changelist**, the group of files you send to
    the server together. Then send it: right-click **Default changelist** →
    **Submit Changelist...**, type what you did, and confirm. Your teammates
@@ -146,7 +146,7 @@ change it. Files that aren't in Perforce yet get no prompt: add them with
 
 This is the loop you'll repeat all day. Five steps.
 
-1. **Get everyone else's work.** Press **Get Latest...** in the P4G panel.
+1. **Get everyone else's work.** Press **Get Latest...** in the P4Godot panel.
    It lists what's about to arrive before downloading anything. Your own
    changes are never thrown away, saved or not: a tab with unsaved changes
    isn't reloaded, and where you and a teammate changed the same file,
@@ -156,14 +156,14 @@ This is the loop you'll repeat all day. Five steps.
    reload.
 2. **Change something.** Move a node, edit a script, whatever. The moment you
    do, P4Godot asks whether to check the file out. Say **Check Out**.
-   The other button, **Discard My Changes**, reloads the file from disk, which
+   The other button, **Discard Changes**, reloads the file from disk, which
    throws away *everything* unsaved in that scene — not just the change you
    just made. Press it only if you meant to undo the lot.
-   *You should see* the file appear in the P4G panel under **Default
+   *You should see* the file appear in the P4Godot panel under **Default
    changelist**.
 3. **Work and save normally.** Ctrl+S behaves as it always has. Files you
    change get added to the panel as you go.
-4. **Look at what you're about to send.** In the P4G panel, right-click a
+4. **Look at what you're about to send.** In the P4Godot panel, right-click a
    file → **Diff vs Depot** shows exactly what you changed — the *depot* is
    the server's copy of everything. If you changed
    something by mistake, → **Revert This File** throws your changes away and
@@ -240,7 +240,7 @@ like this:
   still looks locked.
 - **A file open in the editor with changes you haven't saved.** P4Godot
   doesn't reload it: it checks the file out if it isn't already, so your
-  changes stay in the tab. Save, then right-click it in the P4G panel →
+  changes stay in the tab. Save, then right-click it in the P4Godot panel →
   **Resolve...** to combine your changes with the new version. (Resolve waits
   for the save, because until then the copy on disk doesn't have your
   changes.) If the file can't be checked out (a teammate has it locked), Get
@@ -314,7 +314,7 @@ flow opens at startup and asks only for what's missing:
   server and user it is for. If that's the wrong server, press **Change
   Server or User...** instead of picking.
 
-To change any of this later, open the settings menu in the P4G toolbar and
+To change any of this later, open the settings menu in the P4Godot toolbar and
 choose **Connection Settings...**. It asks for the server and user, then the
 workspace. Emptying a box goes back to your normal Perforce settings.
 
@@ -329,9 +329,9 @@ unaffected.
 
 ![Connection setup offering the workspace whose root contains the project, with Use This Workspace, Cancel and Change Server or User buttons](docs/images/connection-setup.png)
 
-### The P4G panel: everything you have changed
+### The P4Godot panel: everything you have changed
 
-The P4G panel shows your pending changelists and the files in each.
+The P4Godot panel shows your pending changelists and the files in each.
 From there you can:
 
 - **Create, edit, submit, and delete changelists.** Editing the default
@@ -353,7 +353,7 @@ From there you can:
 - Check out what the watcher found, under **Changed, not checked out** (see
   [files you edited elsewhere](#files-you-edited-in-photoshop-blender-or-anywhere-else)).
 
-![The P4G panel: files changed outside Godot, the default changelist with an edit, an add and a file outside the project, two numbered changelists (one with a shelf), and the right-click menu on a file](docs/images/changelist-dock.png)
+![The P4Godot panel: files changed outside Godot, the default changelist with an edit, an add and a file outside the project, two numbered changelists (one with a shelf), and the right-click menu on a file](docs/images/changelist-dock.png)
 
 Submitting always shows a confirmation that lists the files and the
 description first. That list comes from the server as you press Submit, so it
@@ -375,7 +375,7 @@ unknown, with what to do next.
 
 ### A file's history
 
-Right-click a file → **P4 → History...** (in the FileSystem dock or the P4G
+Right-click a file → **P4 → History...** (in the FileSystem dock or the P4Godot
 panel) lists every submitted revision: who, when, which changelist, and the
 whole description. It follows the file back through moves and renames, so a
 file renamed last month still shows its earlier revisions under the old name.
@@ -403,7 +403,7 @@ to try them out, and nothing reaches the rest of the team until someone
 submits. It's how a change gets reviewed before it goes in, and how you move
 unfinished work to another computer.
 
-**Your own changelists.** Right-click a changelist in the P4G panel:
+**Your own changelists.** Right-click a changelist in the P4Godot panel:
 
 - **Shelve Files...** shelves the files in it. Files in the default
   changelist move to a new numbered changelist first, because Perforce only
@@ -427,7 +427,7 @@ before **Shelve and Revert** in particular: reverting reloads the files, and
 anything unsaved in them is lost. The confirmation lists the changelist's
 files that are open in Godot.
 
-**Everyone's shelves.** **Shelves...** in the P4G panel's toolbar lists the
+**Everyone's shelves.** **Shelves...** in the P4Godot panel's toolbar lists the
 newest shelved changelists with files in this project, everyone's or only
 yours, and opens any changelist by its number - the one in a code review or a
 teammate's message. Pick one to see its description and files:
@@ -527,8 +527,8 @@ find that out when you try to check the file out, before you start. With
 writable files you find out when P4Godot tries to check it out after your
 edit - so it asks at once, naming who has the file:
 
-- **Revert My Change** puts back the version you had. Your change is lost.
-- **Keep It** leaves your change on your computer, listed in the P4G panel
+- **Revert** puts back the version you had. Your change is lost.
+- **Keep Changes** leaves your change on your computer, listed in the P4Godot panel
   under **Changed, not checked out** with who has the lock. P4Godot checks
   it out as soon as they let go. Until then it can't be submitted, and if
   they submit first, your change has to be redone on their version.
@@ -536,7 +536,7 @@ edit - so it asks at once, naming who has the file:
 Turn off **Check out changed files automatically** to choose for yourself:
 everything the watcher finds is then listed under **Changed, not checked
 out**, each with its own **Check Out**, **Mark for Add**, **Mark for
-Delete** or **Record the Move**, and **Revert My Change...** for edits and
+Delete** or **Record the Move**, and **Revert...** for edits and
 deletes. Right-click the group's row to open everything in it at once.
 
 **Folders it doesn't watch.** P4Godot doesn't look inside folders your
@@ -610,7 +610,7 @@ queries.
 
 ## Settings
 
-The settings button on the right of the P4G panel toolbar, next to **Log**
+The settings button on the right of the P4Godot panel toolbar, next to **Log**
 (tooltip "P4Godot settings"), holds these settings, grouped as below. They
 are stored per project and per user, and never written into project files,
 except **Leave workspace files writable**, which is the workspace's own.
@@ -623,7 +623,7 @@ except **Leave workspace files writable**, which is the workspace's own.
 | Check out, delete and move without asking | off | Record edits, deletes, and moves you make in Godot (the FileSystem dock, the editor) silently, with no confirmation dialogs. Changes made in other programs follow **Check out changed files automatically** instead. |
 | **Other programs** | | |
 | Watch the workspace for changes | on | Look for files changed by any program, anywhere in the workspace, when Godot regains focus and every half minute or so (see [files you edited elsewhere](#files-you-edited-in-photoshop-blender-or-anywhere-else)). |
-| Check out changed files automatically | on | Open what the watcher finds in Perforce without asking: edits, new files, deleted files and renames. When off, they're listed under **Changed, not checked out** in the P4G panel, to open one by one. |
+| Check out changed files automatically | on | Open what the watcher finds in Perforce without asking: edits, new files, deleted files and renames. When off, they're listed under **Changed, not checked out** in the P4Godot panel, to open one by one. |
 | **Workspace** | | |
 | Leave workspace files writable | the workspace's own setting | Switch the workspace between leaving files writable (`allwrite`) and keeping them read-only until checked out (see [Leaving files writable](#leaving-files-writable)). This one changes the workspace on the server, so it applies everywhere you use it. |
 | **Troubleshooting** | | |
@@ -644,7 +644,7 @@ contents really changed, P4Godot checks it out afterwards.
 
 ## Known limitations
 
-- **Declining the checkout prompt reloads the file.** Choosing **Discard My
+- **Declining the checkout prompt reloads the file.** Choosing **Discard
   Changes** reloads the file from disk. For a scene, that discards all of its
   unsaved changes, not only the edit that triggered the prompt. A script's
   tab is closed and reopened on the file's contents, which loses that file's
@@ -704,31 +704,29 @@ contents really changed, P4Godot checks it out afterwards.
 - **P4Godot says it can't add itself.** Your `.p4ignore` covers the plugin
   folder. Run `p4 ignores -i -v addons/p4godot/x` — if it answers `ignored`,
   it names the rule and the line number to change.
-- **"Perforce would not overwrite" some files after Get Latest.** Those files
-  are changed on your disk but not checked out, so Perforce left your version
-  alone rather than throw it away. That's usually a checkout it refused
-  earlier, or a file another program wrote. Press **Get Latest...** again and
-  choose **Check Out Mine, Then Get Latest**: P4Godot checks them out and asks
-  you to combine the two versions.
+- **Get Latest lists files as "not updated".** They were changed in your
+  workspace without being checked out, so your versions were kept. Press **Get
+  Latest...** again and choose **Check Out and Get Latest** to check them out
+  and merge the two versions.
 - **"Not connected" in the toolbar.** Click it, or press Refresh (the
-  circular-arrow button at the left end of the P4G toolbar), to rerun
-  connection setup. It names what's missing. The P4 Log window (toolbar →
+  circular-arrow button at the left end of the P4Godot toolbar), to rerun
+  connection setup. It names what's missing. The P4Godot log (toolbar →
   **Log**) shows the exact error.
-- **"P4Godot needs p4..., and couldn't find it on this computer."** Press
-  **Install p4**. It downloads `p4` from Perforce, checks it against the
+- **"The Perforce command-line tool (p4) isn't installed."** Press
+  **Install**. It downloads `p4` from Perforce, checks it against the
   checksum Perforce publishes (and Perforce's signature on macOS), and puts it
   in your own application data folder, so it needs no administrator password.
   Only P4Godot uses that copy; it isn't added to your `PATH`. Behind a proxy,
   set it in **Editor Settings → Network → HTTP Proxy**.
 
-  Already have `p4`? Choose **I Have It Already...** and pick the file, or
+  Already have `p4`? Choose **Locate p4...** and pick the file, or
   [install it yourself](https://www.perforce.com/downloads/helix-command-line-client-p4)
   and press Refresh; your own copy is always used first. P4Godot looks on your
   `PATH`, then in `C:\Program Files\Perforce` on Windows and Homebrew's
   folders on macOS — that fallback exists because apps launched from the macOS
   Dock don't see your shell's `PATH`. If your copy is somewhere else again, set
   **Editor Settings → Perforce → Executable Path** to its full path.
-- **Wrong workspace, server, or user.** Open the settings menu in the P4G
+- **Wrong workspace, server, or user.** Open the settings menu in the P4Godot
   toolbar and choose **Connection Settings...**. Clicking the connection
   status (it shows `user @ workspace`) goes straight to the workspace list.
   The choice is stored per project. If you'd rather use a `P4CONFIG` file in the workspace root, it
@@ -748,9 +746,9 @@ contents really changed, P4Godot checks it out afterwards.
 
 ## Compatibility and status
 
-**0.15.0, the first public release.** Built and tested on Windows 11 with
-Godot 4.7 and a Perforce 2025.2 server. It's written to work on macOS and
-Linux as well, but those have had less testing. Please
+**0.16.0.** Built on Windows 11 with Godot 4.7 and a Perforce 2025.2 server.
+Automated tests run on Windows and Linux with Godot 4.7, and were run on macOS
+with Godot 4.8. macOS and Linux have had less everyday use. Please
 [open an issue](https://github.com/jase-perf/P4Godot/issues) if something
 misbehaves.
 

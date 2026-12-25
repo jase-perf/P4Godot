@@ -160,9 +160,9 @@ func _run_cli_self_test_if_requested() -> void:
 					and cnotes.clobbered.size() == 1 \
 					and String(cnotes.clobbered[0]) == "C:\\ws\\proj\\.p4ignore" \
 					and cnotes.problems.is_empty() \
-					and creport.contains("downloaded 1 file(s)") \
-					and not creport.contains("downloaded 2 file(s)") \
-					and creport.contains("would not overwrite") \
+					and creport.contains("1 file downloaded") \
+					and not creport.contains("2 files downloaded") \
+					and creport.contains("1 file not updated") \
 					and creport.contains("C:\\ws\\proj\\.p4ignore")
 
 			# (b) A file you have checked out that is behind the server. p4
@@ -228,19 +228,19 @@ func _run_cli_self_test_if_requested() -> void:
 			_log("[selftest] held %s; confirm with it: %s" % [held, hconfirm.replace("\n", " | ")])
 			var held_ok: bool = held == ["C:\\ws\\proj\\level.gd"] \
 					and _get_latest_held(msum, open_files).is_empty() \
-					and hconfirm.contains("unsaved changes in 1 of them") \
+					and hconfirm.contains("unsaved changes in 1 file") \
 					and not hconfirm.contains("will be reloaded") \
 					and hreport.contains("unsaved changes are still in the editor") \
 					and hreport.contains("Resolve...")
-			var confirm_ok: bool = confirm.contains("reloaded to show the new version") \
+			var confirm_ok: bool = confirm.contains("1 file open in the editor will be reloaded") \
 					and not confirm.contains("unsaved changes") \
 					and held_ok \
 					and confirm.contains("C:\\ws\\proj\\level.gd") \
-					and confirm.contains("CAREFUL") \
+					and confirm.contains("1 file open in the editor will be removed") \
 					and confirm.contains("put the file back") \
 					and confirm.contains("C:\\ws\\proj\\gone.tscn") \
-					and confirm.contains("checked out that are behind the server") \
-					and confirm.contains("remove 1 from your project folder")
+					and confirm.contains("newer version of 2 files you have checked out") \
+					and confirm.contains("remove 1 file from your project")
 
 			# (e) p4 writes its messages to stderr and its records to stdout,
 			# and OS.execute merges both into one blob, so a message can land
@@ -270,17 +270,17 @@ func _run_cli_self_test_if_requested() -> void:
 					["res://player.gd"], 0)
 			_log("[selftest] hand-work report: %s" % handwork.replace("\n", " | "))
 			var handwork_ok: bool = handwork.contains("res://gone.tscn") \
-					and handwork.contains("WITHOUT saving") \
+					and handwork.contains("without saving") \
 					and handwork.contains("res://player.gd") \
 					and handwork.contains("Resolve") \
-					and handwork.contains("removed 1 file(s)")
+					and handwork.contains("1 file removed")
 
 			# (g) A sync that failed for a reason p4 didn't explain must not
 			# read as success.
 			var silent_fail := _get_latest_report(_summarize_sync([]), quiet_notes,
 					no_reload, [], 1)
 			_log("[selftest] silent-failure report: %s" % silent_fail.replace("\n", " | "))
-			var silent_ok: bool = silent_fail.contains("didn't say why")
+			var silent_ok: bool = silent_fail.contains("Couldn't finish Get Latest")
 
 			# (h) `sync -s` refusing to overwrite a file whose contents changed
 			# without a checkout - the macOS/Linux "saved over a read-only file"
@@ -319,7 +319,7 @@ func _run_cli_self_test_if_requested() -> void:
 					and enotes.existing.size() == 1 and enotes.problems.is_empty() \
 					and enotes.modified.is_empty() \
 					and ereport.contains("C:\\ws\\proj\\notes.md") \
-					and ereport.contains("Move or rename") and not ereport.contains("Reconcile")
+					and ereport.contains("move or rename") and not ereport.contains("Reconcile")
 			_log("[selftest] modified blob -> modified=%s, clobbered=%s, problems=%s, %d record(s)"
 					% [mnotes.modified, mnotes.clobbered, mnotes.problems, mdone.names.size()])
 			_log("[selftest] modified report: %s" % mreport.replace("\n", " | "))
@@ -327,11 +327,11 @@ func _run_cli_self_test_if_requested() -> void:
 					and String(mnotes.modified[0]) == "C:\\ws\\proj\\.p4ignore" \
 					and mnotes.clobbered.is_empty() and mnotes.problems.is_empty() \
 					and mdone.names.size() == 1 \
-					and mreport.contains("downloaded 1 file(s)") \
-					and mreport.contains("would not overwrite 2 file(s)") \
+					and mreport.contains("1 file downloaded") \
+					and mreport.contains("2 files not updated") \
 					and mreport.contains("C:\\ws\\proj\\project.godot") \
 					and mreport.contains(KEEP_MINE_TEXT) \
-					and mconfirm.contains("changed on your disk but not checked out") \
+					and mconfirm.contains("changed but not checked out") \
 					and mconfirm.contains(KEEP_MINE_TEXT) \
 					and mconfirm.contains("C:\\ws\\proj\\.p4ignore") \
 					and only_modified.modified.size() == 1 \
@@ -577,10 +577,26 @@ func _run_cli_self_test_if_requested() -> void:
 			var fast_ms := Time.get_ticks_msec() - t0
 			var skipped: bool = String(sync_r.output[0]).contains("skipped") \
 					and String(async_r.output[0]).contains("skipped")
+			# A check the server never answered must not read as "nothing to do".
+			var saved_available := _p4_available
+			var saved_checked := _identity_checked
+			_p4_available = true
+			_identity_checked = true
+			_override_port = "127.0.0.1:1"
+			_selftest_shown.clear()
+			_selftest_auto_answer = "confirm"
+			await _on_reconcile_pressed()
+			await _on_revert_unchanged_pressed()
+			var told: bool = _selftest_shown.size() == 2 and _selftest_shown.all(func(t: String) -> bool:
+					return t.begins_with("Can't check the project for changes.") and t.contains("failed"))
+			_selftest_auto_answer = ""
+			_log("[selftest] failed checks reported=%s %s" % [told, _selftest_shown])
+			_p4_available = saved_available
+			_identity_checked = saved_checked
 			_override_port = saved_port
 			_unreachable_until_msec = 0
 			_log("[selftest] first-exit=%d tripped=%s skipped=%s fast=%dms" % [int(first.exit_code), tripped, skipped, fast_ms])
-			_log("[selftest] %s: breaker" % ("PASS" if tripped and skipped and fast_ms < 1000 else "FAIL"))
+			_log("[selftest] %s: breaker" % ("PASS" if tripped and skipped and fast_ms < 1000 and told else "FAIL"))
 			get_tree().quit()
 			return
 		if arg == "--p4-selftest-dial":
@@ -948,8 +964,8 @@ func _run_cli_self_test_if_requested() -> void:
 					and String(why.get("//game/main/pic.png", "")).contains("exclusive") \
 					and String(why.get("//game/main/pic.png", "")).contains("dev@dev-ws") \
 					and String(why.get("//game/main/three.txt", "")).contains("writable but isn't checked out") \
-					and String(why.get("//game/main/one.txt.b", "")).contains("didn't say why") \
-					and String(why.get("//game/main/four.txt", "")).contains("didn't say why")
+					and String(why.get("//game/main/one.txt.b", "")).contains("No reason was given") \
+					and String(why.get("//game/main/four.txt", "")).contains("No reason was given")
 			# A file already open in the target counts only when p4 says it
 			# unshelved it, and a file checked out before isn't "behind" because
 			# of the shelf.
@@ -1056,10 +1072,10 @@ func _run_cli_self_test_if_requested() -> void:
 			var shelved_row := _selftest_menu_labels()
 			_log("[selftest] shelves menus: both=[%s] shelf-only=[%s] empty=[%s] default=[%s] file=[%s]"
 					% [both, shelf_only, empty, dflt, shelved_row])
-			var menus_ok: bool = both.contains("Update Shelf...") and both.contains("Shelve and Revert...") \
+			var menus_ok: bool = both.contains("Update Shelved Files...") and both.contains("Shelve and Revert...") \
 					and both.contains("Unshelve Files...") and not both.contains("Delete Changelist") \
 					and not shelf_only.contains("Shelve Files...") and not shelf_only.contains("Shelve and Revert") \
-					and not shelf_only.contains("Update Shelf") \
+					and not shelf_only.contains("Update Shelved Files") \
 					and shelf_only.contains("Unshelve Files...") and shelf_only.contains("Delete Shelved Files...") \
 					and not shelf_only.contains("Delete Changelist") \
 					and empty.contains("Delete Changelist") and not empty.contains("helve") \
@@ -1217,10 +1233,10 @@ func _run_cli_self_test_if_requested() -> void:
 					and (row.get_metadata(0) as Dictionary).get("type") == "detected"
 			if row != null:
 				_populate_context_menu(row.get_metadata(0))
-				checks["edit row menu"] = _selftest_menu_labels() == "Check Out |  | Show in File Manager | Diff vs Depot | History... |  | Revert My Change... |  | Refresh"
+				checks["edit row menu"] = _selftest_menu_labels() == "Check Out |  | Show in File Manager | Diff vs Depot | History... |  | Revert... |  | Refresh"
 				_log("[selftest] edit row menu: %s" % _selftest_menu_labels())
 			_populate_context_menu({"type": "detected", "action": "delete", "local": outside, "res_path": outside})
-			checks["delete row menu"] = _selftest_menu_labels() == "Mark for Delete |  | History... |  | Revert My Change... |  | Refresh"
+			checks["delete row menu"] = _selftest_menu_labels() == "Mark for Delete |  | History... |  | Revert... |  | Refresh"
 			_populate_context_menu({"type": "detected", "action": "move/add", "local": outside, "res_path": outside})
 			checks["moved-to row menu"] = _selftest_menu_labels() == "Record the Move |  | Show in File Manager |  | Refresh"
 
@@ -1240,7 +1256,9 @@ func _run_cli_self_test_if_requested() -> void:
 					"//d/art/hero.psd - also opened by mate@mate-ws"]
 			checks["lock holder named"] = _refusal_reason(lock_lines, "c:/w/art/hero.psd", "//d/art/hero.psd") \
 					== "locked by mate@mate-ws" \
-					and _refusal_reason(lock_lines, "c:/w/art/other.psd", "//d/art/other.psd").begins_with("Perforce didn't")
+					and _refusal_reason(lock_lines, "c:/w/art/other.psd", "//d/art/other.psd").begins_with("see the P4Godot log") \
+					and _refusal_reason(["//Game/Art/Hero.psd - also opened by mate@mate-ws"], "c:/w/art/hero.psd",
+							"//Game/Art/Hero.psd") == "locked by mate@mate-ws"
 			checks["a refused preview still counts as a change"] = _preview_refusals(lock_lines) \
 					== {"//d/art/hero.psd": "edit"} and _preview_refusals([
 					"//d/x.png - can't delete exclusive file already opened"]) == {"//d/x.png": "delete"}
@@ -1412,9 +1430,9 @@ func _run_cli_self_test_if_requested() -> void:
 			_log("[selftest] summary: %s" % line)
 			var untracked := _fstat_summary_line("res://b.gd", {})
 			_log("[selftest] untracked: %s" % untracked)
-			var ok := line.contains("//depot/a.gd#3") and line.contains("out of date") \
-					and line.contains("opened for edit") and line.contains("bob@bob_ws") \
-					and untracked.contains("not in Perforce")
+			var ok := line.contains("//depot/a.gd#3") and line.contains("newer version on the server (#5)") \
+					and line.contains("checked out") and line.contains("bob@bob_ws") \
+					and untracked.contains("not on the server")
 			_log("[selftest] %s: fstat-summary" % ("PASS" if ok else "FAIL"))
 			get_tree().quit()
 			return
@@ -1648,7 +1666,7 @@ func _run_cli_self_test_if_requested() -> void:
 					and mixed.begins_with("Marked 1 of 4 files for add.") \
 					and mixed.contains("ignore rules (1):\n    res://x.log") \
 					and mixed.contains("(2):\n    res://t1\n    res://t2") \
-					and not mixed.contains("Refused")
+					and not mixed.contains("Couldn't be added")
 			var waiting := _unresolved_in([
 				{"clientFile": "C:/elsewhere/b.txt", "fromFile": "//d/b.txt", "resolveType": "content",
 					"contentResolveType": "3waytext"},
@@ -1762,7 +1780,7 @@ func _run_cli_self_test_if_requested() -> void:
 			_selftest_shown.clear()
 			await _revert_path(dir.path_join("fresh.txt"))
 			var add_rev_ok: bool = _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).begins_with("Throw away your changes") \
+					and String(_selftest_shown[0]).contains("no longer be marked for add") \
 					and _parse_ztag(await _p4_exec(["-ztag", "opened"])).is_empty() \
 					and FileAccess.file_exists(dir_g.path_join("fresh.txt"))
 			var move_ok := true
@@ -1775,7 +1793,7 @@ func _run_cli_self_test_if_requested() -> void:
 				_selftest_shown.clear()
 				await _revert_path(dir.path_join(half))
 				var undone: bool = _selftest_shown.size() == 1 \
-						and String(_selftest_shown[0]).begins_with("Undo the move of '%s' to '%s'?" \
+						and String(_selftest_shown[0]).begins_with("Revert the move of %s to %s?" \
 							% [dir.path_join("moved.txt"), dir.path_join("moved2.txt")]) \
 						and _parse_ztag(await _p4_exec(["-ztag", "opened"])).is_empty() \
 						and FileAccess.file_exists(dir_g.path_join("moved.txt")) \
@@ -1788,7 +1806,7 @@ func _run_cli_self_test_if_requested() -> void:
 			_selftest_shown.clear()
 			await _revert_path(plain)
 			var idle_ok: bool = _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).contains("nothing to throw away")
+					and String(_selftest_shown[0]).contains("has no changes to revert")
 			_set_file_writable(plain_g, true)
 			var fw3 := FileAccess.open(plain_g, FileAccess.WRITE)
 			fw3.store_string("scribbled\n")
@@ -1796,18 +1814,18 @@ func _run_cli_self_test_if_requested() -> void:
 			_selftest_shown.clear()
 			await _revert_path(plain)
 			var restored: bool = _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).contains("changed on your computer without being checked out") \
+					and String(_selftest_shown[0]).contains("was changed without being checked out") \
 					and FileAccess.get_file_as_string(plain_g).replace("\r", "") == "one\ntwo\n"
 			_set_file_writable(plain_g, true)
 			DirAccess.remove_absolute(plain_g)
 			_selftest_shown.clear()
 			await _diff_path(plain)
 			var gone_diff_ok: bool = _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).contains("isn't on your computer any more")
+					and String(_selftest_shown[0]).contains("isn't in your workspace")
 			_selftest_shown.clear()
 			await _revert_path(plain)
 			var undeleted: bool = _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).contains("was deleted from your computer") \
+					and String(_selftest_shown[0]).contains("is missing from your workspace") \
 					and FileAccess.file_exists(plain_g)
 			_log("[selftest] revert: add=%s moves=%s unopened: same explained=%s changed put back=%s deleted put back=%s; diff of a deleted file explained=%s" \
 					% [add_rev_ok, move_ok, idle_ok, restored, undeleted, gone_diff_ok])
@@ -1854,7 +1872,7 @@ func _run_cli_self_test_if_requested() -> void:
 			_selftest_shown.clear()
 			await _revert_path(dir.path_join("pic.dat"))
 			var side_ok: bool = both_moved and _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).contains("pic.dat.import, which Godot keeps beside it") \
+					and String(_selftest_shown[0]).contains("This also reverts pic.dat.import.") \
 					and _parse_ztag(await _p4_exec(["-ztag", "opened"])).is_empty() \
 					and FileAccess.file_exists(dir_g.path_join("pic.dat.import")) \
 					and not FileAccess.file_exists(dir_g.path_join("pic2.dat.import"))
@@ -1870,7 +1888,7 @@ func _run_cli_self_test_if_requested() -> void:
 			_selftest_shown.clear()
 			await _revert_path(dir.path_join("moved4.txt"))
 			var kept: bool = _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).contains("Undoing the move would overwrite it") \
+					and String(_selftest_shown[0]).contains("it would overwrite another file") \
 					and FileAccess.get_file_as_string(dir_g.path_join("moved.txt")) == "a new file with the old name\n" \
 					and _parse_ztag(await _p4_exec(["-ztag", "opened"])).size() == 2
 			DirAccess.remove_absolute(dir_g.path_join("moved.txt"))
@@ -1935,7 +1953,7 @@ func _run_cli_self_test_if_requested() -> void:
 			_selftest_shown.clear()
 			var added: bool = await _check_godot_cache_ignored(true) == "added" \
 					and _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).contains("Add the line " + char(96) + ".godot/" + char(96) + " to '.p4ignore' now?") \
+					and String(_selftest_shown[0]).contains("Add \".godot/\" to .p4ignore?") \
 					and FileAccess.get_file_as_string(ig_g).ends_with(".godot/\n") \
 					and await _p4_path_ignored(ProjectSettings.globalize_path("res://.godot/editor/x"))
 			var opened_edit := _parse_ztag(await _p4_exec(["-ztag", "opened"]))
@@ -1951,7 +1969,7 @@ func _run_cli_self_test_if_requested() -> void:
 			_selftest_shown.clear()
 			var replaced: bool = await _check_godot_cache_ignored(true) == "added" \
 					and _selftest_shown.size() == 1 \
-					and String(_selftest_shown[0]).contains("to 'p4g-other-ignore.txt' now?") \
+					and String(_selftest_shown[0]).contains("to p4g-other-ignore.txt?") \
 					and String(_selftest_shown[0]).contains("aren't applied here") \
 					and FileAccess.get_file_as_string(other_g).ends_with(".godot/\n")
 			var opened_add := _parse_ztag(await _p4_exec(["-ztag", "opened"]))
@@ -2025,10 +2043,10 @@ func _run_cli_self_test_if_requested() -> void:
 			var mine_ok: bool = read.call(r_names[1]) == mine_text[1]
 			var theirs_ok: bool = read.call(r_names[2]) == mate_text[2]
 			var asked := "\n".join(_selftest_shown)
-			var told_ok: bool = asked.contains("Perforce won't take this submit yet. These 3 files") \
-					and asked.contains("changed the same lines of 'res://%s'" % r_names[1]) \
-					and asked.contains("This kind of file can't be combined") \
-					and asked.contains("take your teammate's version")
+			var told_ok: bool = asked.contains("Can't submit until 3 files are resolved") \
+					and asked.contains("res://%s can't be merged automatically, because both versions change the same lines" % r_names[1]) \
+					and asked.contains("These versions can't be merged automatically") \
+					and asked.contains("Use their version of")
 			var none_left: bool = _unresolved_in(_parse_ztag(await _p4_exec(["-ztag", "resolve", "-n"]))).is_empty() \
 					and _selftest_option_picks.is_empty() and _last_submit_outcome == ""
 			_log("[selftest] staged=%s combined keeps both=%s clash kept mine=%s binary took theirs=%s dialogs=%s nothing left=%s" \
@@ -2096,7 +2114,7 @@ func _run_cli_self_test_if_requested() -> void:
 			var changes_after := _parse_ztag(await _p4_exec(["-ztag", "changes", "-s", "pending", "-c", _p4_client])).size()
 			var told := "" if _selftest_shown.is_empty() else String(_selftest_shown[0])
 			var ok: bool = staged and _selftest_shown.size() == 1 \
-					and told.begins_with("Perforce won't take this submit yet. This file changed") \
+					and told.begins_with("Can't submit until 1 file is resolved") \
 					and told.contains(names[0]) and not told.contains(names[1]) \
 					and _last_submit_outcome == "" and changes_before == changes_after \
 					and _parse_ztag(await _p4_exec(["-ztag", "opened"])).size() == 2
@@ -2203,7 +2221,7 @@ func _run_cli_self_test_if_requested() -> void:
 			_selftest_shown.clear()
 			await _on_history_diff_pressed()
 			var move_ok: bool = not diff_window.visible \
-					and _selftest_shown.any(func(t: String) -> bool: return t.contains("same content"))
+					and _selftest_shown.any(func(t: String) -> bool: return t.contains("are identical"))
 			# 3. Two revisions on either side of the move.
 			pick.call([0, 3])
 			await _on_history_diff_pressed()
@@ -2447,7 +2465,7 @@ func _run_cli_self_test_if_requested() -> void:
 			# A moved file compared with its base: the file it was moved from.
 			var moved_base := await _shelf_base_diff(n, own.get("m2.txt", {}), own_shelf.files)
 			var moved_base_ok: bool = not bool(moved_base.ok) \
-					and String(moved_base.reason).contains("moved without being changed")
+					and String(moved_base.reason).contains("moved without changes")
 			# A shelf update p4 aborts - a checked-out file missing from disk -
 			# keeps the old shelf, which has the same files and actions. It must
 			# read as a failure, and Shelve and Revert must revert nothing.
@@ -2459,7 +2477,7 @@ func _run_cli_self_test_if_requested() -> void:
 			write.call(at.call("a.txt"), a_text)
 			var abort_ok: bool = aborted.is_empty() and (await _opened_in_change(n)).size() == 4 \
 					and FileAccess.file_exists(at.call("b.txt")) \
-					and _selftest_shown.any(func(t: String) -> bool: return t.contains("didn't shelve"))
+					and _selftest_shown.any(func(t: String) -> bool: return t.contains("Couldn't shelve"))
 			_log("[selftest] moved file vs base=%s (%s); aborted update reverted nothing=%s" \
 					% [moved_base_ok, moved_base.get("reason", ""), abort_ok])
 			shelve_ok = shelve_ok and check_ok and ws_ok and depot_diff_ok and moved_base_ok and abort_ok
@@ -2480,7 +2498,7 @@ func _run_cli_self_test_if_requested() -> void:
 					and not FileAccess.file_exists(at.call("b.txt")) \
 					and not FileAccess.file_exists(at.call("m2.txt")) and FileAccess.file_exists(at.call("m.txt")) \
 					and String(shelved_a.output[0]).contains("A4") \
-					and _selftest_shown.any(func(t: String) -> bool: return t.contains("Update the shelf"))
+					and _selftest_shown.any(func(t: String) -> bool: return t.contains("Update the shelved files"))
 			_log("[selftest] shelve and revert=%s" % reverted_ok)
 
 			# 3. Unshelve it back: b.txt alone into the default changelist, the
@@ -2505,7 +2523,7 @@ func _run_cli_self_test_if_requested() -> void:
 			await _submit_changelist(n, [])
 			var submit_ok: bool = _last_submit_outcome == "submitted" \
 					and _selftest_shown.any(func(t: String) -> bool:
-						return t.contains("shelved file") and t.contains("only copy") and t.contains("b.txt")) \
+						return t.contains("shelved file") and t.contains("will be lost") and t.contains("b.txt")) \
 					and (await _opened_in_change(n)).is_empty()
 			_log("[selftest] submitted with its shelf deleted first=%s" % submit_ok)
 
@@ -2728,7 +2746,7 @@ func _run_cli_self_test_if_requested() -> void:
 				await _handle_fs_move(dir.path_join("locked.txt"), dir.path_join("locked2.txt"), false)
 				var open_after := _parse_ztag(await _p4_exec(["-ztag", "opened"])).size()
 				lock_ok = open_before == open_after and _selftest_shown.size() == 2 \
-						and String(_selftest_shown[1]).begins_with("Perforce didn't record the move of") \
+						and String(_selftest_shown[1]).begins_with("Couldn't record the move of") \
 						and String(_selftest_shown[1]).contains("exclusive lock")
 				DirAccess.rename_absolute(dir_g.path_join("locked2.txt"), lock_g)
 				await _p4_exec(as_mate + PackedStringArray(["revert", mate_lock]))
@@ -2986,11 +3004,11 @@ func _run_cli_self_test_if_requested() -> void:
 			var t_not_lost := _submit_outcome_text("not_submitted", "3148", "", "TCP receive failed", true)
 			var t_unk := _submit_outcome_text("unknown", "3148", "", "TCP receive failed", true)
 			_log("[selftest] unknown text: %s" % t_unk.replace("\n", " | "))
-			var text_ok: bool = t_sub.contains("submitted as change 3150") \
-					and t_not.contains("Nothing was sent") and t_not.contains("changelist 3148") \
+			var text_ok: bool = t_sub.contains("submitted as changelist #3150") \
+					and t_not.contains("Nothing was submitted") and t_not.contains("changelist #3148") \
 					and t_not.contains("must sync/resolve") \
-					and t_not_lost.contains("nothing was sent") and t_not_lost.contains("dropped") \
-					and not t_unk.to_lower().contains("nothing was sent") \
+					and t_not_lost.contains("Nothing was submitted") and t_not_lost.contains("interrupted") \
+					and not t_unk.to_lower().contains("nothing was submitted") \
 					and t_unk.contains("can't tell") and t_unk.contains("Don't submit again") \
 					and t_unk.contains("empty panel") and not t_unk.contains("never arrived") \
 					and t_unk.contains("3148")
@@ -3093,7 +3111,7 @@ func _run_cli_self_test_if_requested() -> void:
 					and _p4_version_in("nonsense") == 0.0 \
 					and _submit_outcome_text("not_submitted", "12", "", "", true, true).contains("Submit cancelled") \
 					and _submit_outcome_text("submitted", "12", "14", "", true, true).contains("Too late to cancel") \
-					and _submit_outcome_text("submitted", "12", "14", "", true, true).contains("change 14")
+					and _submit_outcome_text("submitted", "12", "14", "", true, true).contains("changelist #14")
 
 			# (e) Cleanup after a cancelled sync. Four files the preview said
 			# would be added: one p4 reported done (keep), one that was already
@@ -3375,8 +3393,8 @@ func _run_cli_self_test_if_requested() -> void:
 					% [gl_second.replace("\n", " | ").left(160), gl_after.names.size()])
 			var was_cancelled: bool = gl_report.contains("was cancelled")
 			var no_wreckage: bool = gl_mid_notes.existing.is_empty() and gl_mid_notes.modified.is_empty()
-			var recovered: bool = gl_after.names.is_empty() and not gl_second.contains("would not overwrite") \
-					and not gl_second.contains("were not downloaded")
+			var recovered: bool = gl_after.names.is_empty() and not gl_second.contains("not updated (changed") \
+					and not gl_second.contains("not downloaded (a file")
 			if gl_before.names.size() < 2:
 				_log("[selftest] FAIL: get-latest-cancel - stage the project behind head first (see the source comment)")
 			elif not was_cancelled:
@@ -3703,6 +3721,43 @@ func _run_cli_self_test_if_requested() -> void:
 			_log("[selftest] %s: connection-store" % ("PASS" if ok else "FAIL"))
 			get_tree().quit()
 			return
+		if arg == "--p4-selftest-first-enable-live":
+			# Live: tools/run-live-tests.sh starts the editor with this plugin
+			# off, project.godot read-only and the addon not in Perforce; a
+			# second plugin then ticks the box. Godot's own save has to land,
+			# and project.godot has to end up checked out.
+			var pg := ProjectSettings.globalize_path("res://project.godot")
+			var checks := {}
+			checks["Godot hadn't saved yet"] = not FileAccess.get_file_as_string(pg).contains("p4godot/plugin.cfg")
+			checks["unlocked before the save"] = FileAccess.open(pg, FileAccess.READ_WRITE) != null
+			var deadline := Time.get_ticks_msec() + 15000
+			while Time.get_ticks_msec() < deadline:
+				await get_tree().process_frame
+				if FileAccess.get_file_as_string(pg).contains("p4godot/plugin.cfg") \
+						and not String((await _selftest_fstat(pg)).get("action", "")).is_empty():
+					break
+			checks["Godot's save landed"] = FileAccess.get_file_as_string(pg).contains("p4godot/plugin.cfg")
+			var rec := await _selftest_fstat(pg)
+			checks["checked out, filetype untouched"] = String(rec.get("action", "")) == "edit" \
+					and not _type_is_writable(String(rec.get("type", "")))
+			# Then the one question, answered yes.
+			_selftest_mode = false # let the startup check run
+			_selftest_auto_answer = "confirm"
+			await _check_plugin_tracked()
+			await _selftest_drain_frames()
+			_selftest_mode = true
+			rec = await _selftest_fstat(pg)
+			checks["project.godot opened with +w"] = String(rec.get("action", "")) == "edit" \
+					and _type_is_writable(String(rec.get("type", "")))
+			checks["the addon is opened for add"] = await _is_in_depot(
+					ProjectSettings.globalize_path(_plugin_dir().path_join("plugin.cfg")))
+			var ok := true
+			for name: String in checks:
+				_log("[selftest] %s: %s" % [name, checks[name]])
+				ok = ok and bool(checks[name])
+			_log("[selftest] %s: first-enable-live" % ("PASS" if ok else "FAIL"))
+			get_tree().quit()
+			return
 		if arg == "--p4-selftest-plugin-prompt":
 			# Live: run the startup check for real. Meant for a project whose
 			# project.godot is in Perforce while the addon folder is not -
@@ -3847,7 +3902,7 @@ func _run_cli_self_test_if_requested() -> void:
 			else:
 				checks["confirmation offered the button"] = asked.contains(KEEP_MINE_TEXT)
 				checks["combined by Get Latest itself"] = not _resolve_preview_has(await _resolve_preview_names(), res)
-			# Combine, as the P4G panel's "Resolve..." does ("Combine both versions").
+			# Combine, as the P4Godot panel's "Resolve..." does ("Combine both versions").
 			_selftest_auto_answer = "confirm"
 			var pending := await _resolve_preview_names()
 			if not pending.is_empty():
@@ -3922,9 +3977,9 @@ func _run_cli_self_test_if_requested() -> void:
 					% [still_behind.names.size(), still_behind.names])
 			var was_staged: bool = staged.names.has(path) or checked_out_behind
 			var came_up_to_date: bool = not still_behind.names.has(path)
-			var refusal_reported: bool = report.contains("would not overwrite") \
+			var refusal_reported: bool = report.contains("not updated (changed") \
 					and report.contains(path)
-			var resolve_reported: bool = report.contains("have to be combined") \
+			var resolve_reported: bool = report.contains("to resolve before you can submit") \
 					and report.contains(path)
 			var outcome := ""
 			var outcome_ok := false
@@ -4468,7 +4523,7 @@ func _run_cli_self_test_if_requested() -> void:
 		if arg.begins_with("--p4-selftest-ssl-fingerprint-live="):
 			# Live: an SSL server whose certificate changed since this computer
 			# trusted it (tools/run-live-tests.sh stages it). Connection setup
-			# must warn, name both fingerprints, and on "Trust New Fingerprint"
+			# must warn, name both fingerprints, and on "Trust Server"
 			# install exactly the new one. Restores the connection settings.
 			var ssl_port := arg.substr("--p4-selftest-ssl-fingerprint-live=".length())
 			var saved_port := _override_port
@@ -4486,7 +4541,7 @@ func _run_cli_self_test_if_requested() -> void:
 			var trusted := status == "fingerprint changed" and await _handle_fingerprint_change()
 			var warning := ""
 			for shown: String in _selftest_shown:
-				if shown.contains("CHANGED"):
+				if shown.contains("has changed"):
 					warning = shown
 			var after := String((await _p4_exec(["trust", "-l"])).output[0])
 			var change := _fingerprint_change_in(probe_text)
@@ -5116,7 +5171,7 @@ func _gui_shot(name: String, window: Window = null) -> void:
 	_log("[selftest] screenshot %s (%dx%d)" % [path, image.get_width(), image.get_height()])
 
 
-## Open the P4G panel: it sits in the bottom bar, collapsed. Godot 4.7 keeps
+## Open the P4Godot panel: it sits in the bottom bar, collapsed. Godot 4.7 keeps
 ## a toggle button named after the dock there.
 func _gui_show_dock() -> void:
 	var w := EditorInterface.get_base_control().get_window()
@@ -5164,14 +5219,14 @@ func _gui_show_dock() -> void:
 		_log("[selftest] after make_bottom_panel_item_visible: %s" % dock.is_visible_in_tree())
 		if dock.is_visible_in_tree():
 			return
-	var button := _gui_find_button(EditorInterface.get_base_control(), "P4G")
+	var button := _gui_find_button(EditorInterface.get_base_control(), "P4Godot")
 	if button:
 		if button.toggle_mode:
 			button.button_pressed = true
 		else:
 			button.pressed.emit()
 	else:
-		_log("[selftest] no P4G button in the bottom bar")
+		_log("[selftest] no P4Godot button in the bottom bar")
 
 
 func _gui_find_button(node: Node, text: String) -> Button:
@@ -5394,8 +5449,8 @@ func _gui_test_dialogs() -> bool:
 	await _gui_capture("dialog-revert-unchanged", func() -> void: _revert_unchanged_flow())
 	var choices := await _pending_changelist_choices()
 	await _gui_capture("dialog-checkout-target", func() -> void:
-		_show_checkout_target_dialog(("'levels/level_01.tscn' isn't checked out. Check it out so you " +
-				"can save your change?"), "Check Out", "Discard My Changes", choices))
+		_show_checkout_target_dialog(("Check out levels/level_01.tscn?\n\nDiscard Changes reloads the file " +
+				"from disk. All unsaved changes to it will be lost."), "Check Out", "Discard Changes", choices))
 	var row := {"key": _path_key(gd), "local": gd, "mtime": 1, "checked": 1, "action": "edit"}
 	_watch_refused[_path_key(gd)] = "locked by mate@mate-ws"
 	await _gui_capture("dialog-lock", func() -> void: _ask_about_refused([row]))
@@ -5411,8 +5466,7 @@ func _gui_test_dialogs() -> bool:
 	await _gui_capture("dialog-connection", func() -> void: _show_connection_dialog("ssl:perforce.example.com:1666", "dev"))
 	await _gui_capture("dialog-workspace", func() -> void:
 		_show_option_dialog("P4Godot - Connection Setup", ("Server: ssl:perforce.example.com:1666\nUser: dev\n\n" +
-				"Found a workspace whose root contains this project.\nWorkspace to use for this project " +
-				"(stored per-project, per-user):"), PackedStringArray(["dev-ws  (C:/Projects/Game)",
+				"Workspace for this project:"), PackedStringArray(["dev-ws  (C:/Projects/Game)",
 				"dev-laptop  (D:/Work/Game)"]), 0, "Use This Workspace", CHANGE_SERVER_TEXT))
 	await _gui_capture("dialog-install-p4", func() -> void: _offer_p4_install())
 	await _gui_capture("dialog-password", func() -> void:
@@ -5860,8 +5914,7 @@ func _gui_test_readme() -> bool:
 	shelves_window.hide()
 	await _gui_capture("connection-setup", func() -> void:
 		_show_option_dialog("P4Godot - Connection Setup", ("Server: ssl:perforce.example.com:1666\nUser: dev\n\n" +
-				"Found a workspace whose root contains this project.\nWorkspace to use for this project " +
-				"(stored per-project, per-user):"), PackedStringArray(["dev-ws  (C:/Projects/Skeleton2D)",
+				"Workspace for this project:"), PackedStringArray(["dev-ws  (C:/Projects/Skeleton2D)",
 				"dev-laptop  (D:/Work/Skeleton2D)"]), 0, "Use This Workspace", CHANGE_SERVER_TEXT))
 	# The FileSystem dock's P4 submenu on the player script.
 	var fs := EditorInterface.get_file_system_dock()
